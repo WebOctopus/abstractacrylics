@@ -69,6 +69,37 @@ export function enquiryToMirola(e: EnquiryData): MirolaPayload {
   };
 }
 
+function formatAddress(a: OrderData['shippingAddress']): string[] {
+  if (!a) return ['(no delivery address collected)'];
+  return [a.name, a.line1, a.line2, a.city, a.county, a.postcode, a.country].filter(
+    (v): v is string => typeof v === 'string' && v.trim() !== '',
+  );
+}
+
+/** Human-readable order summary shown on the Mirola opportunity and note. */
+function orderNote(o: OrderData, lines: string[]): string {
+  return [
+    `Website order ${o.orderNumber}`,
+    '',
+    'Customer:',
+    o.customer.name,
+    o.customer.email,
+    o.customer.phone ? `Phone: ${o.customer.phone}` : 'Phone: (not given)',
+    '',
+    'Deliver to:',
+    ...formatAddress(o.shippingAddress),
+    '',
+    'Items:',
+    ...lines,
+    '',
+    `Shipping: ${o.shippingMethod ?? 'n/a'} (£${(o.shipping / 100).toFixed(2)})`,
+    `Total £${(o.total / 100).toFixed(2)}`,
+    o.paymentRef ? `Stripe ref: ${o.paymentRef}` : '',
+  ]
+    .join('\n')
+    .trim();
+}
+
 export function orderToMirola(o: OrderData): MirolaPayload {
   const { first, last } = splitName(o.customer.name);
   const hasOriginal = o.items.some((i) => /original/i.test(i.variant));
@@ -86,7 +117,7 @@ export function orderToMirola(o: OrderData): MirolaPayload {
     opportunity_name: `Order ${o.orderNumber}: ${lines.join(', ')}`.slice(0, 250),
     opportunity_value: Math.round(o.total) / 100,
     opportunity_stage: 'won',
-    note: `Website order ${o.orderNumber}\n${lines.join('\n')}\nTotal £${(o.total / 100).toFixed(2)} (incl. £${(o.shipping / 100).toFixed(2)} shipping)`,
+    note: orderNote(o, lines),
     details: {
       order_number: o.orderNumber,
       payment_ref: o.paymentRef ?? null,
