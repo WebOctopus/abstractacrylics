@@ -3,7 +3,7 @@ import type Stripe from 'stripe';
 import { stripe } from '../../lib/payments/stripe';
 import { supabaseAdmin } from '../../lib/payments/supabase';
 import { requireEnv } from '../../lib/payments/env';
-import { markClosed, markPaid, markRefunded } from '../../lib/payments/fulfilment';
+import { markClosed, markPaid, markRefunded, OrderNotReady } from '../../lib/payments/fulfilment';
 
 export const prerender = false;
 
@@ -43,16 +43,17 @@ export const POST: APIRoute = async ({ request }) => {
         await markPaid(event.data.object.id);
         break;
       case 'checkout.session.async_payment_failed':
-        await markClosed(event.data.object, 'payment_failed');
+        await markClosed(event.data.object.id, 'payment_failed');
         break;
       case 'checkout.session.expired':
-        await markClosed(event.data.object, 'expired');
+        await markClosed(event.data.object.id, 'expired');
         break;
       case 'charge.refunded':
-        await markRefunded(event.data.object);
+        await markRefunded(event.data.object.id);
         break;
     }
   } catch (err) {
+    if (err instanceof OrderNotReady) return new Response('Order not ready', { status: 500 }); // Stripe retries
     console.error(`webhook ${event.type} ${event.id} failed`, err instanceof Error ? err.message : err);
     return new Response('Processing failed', { status: 500 }); // Stripe retries
   }

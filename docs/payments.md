@@ -10,12 +10,14 @@
    - `charge.refunded` (full refund) → `refunded`.
 4. `/checkout/success` thanks the customer; it never records anything.
 
+Built to the plan from Stripe's implementation planner (hosted Checkout, `integration_identifier: hosted_web_0001`, Link, dynamic payment methods, Adaptive Pricing so overseas buyers see local prices while you're paid in GBP). The order is saved before Stripe is called; the webhook finds it by `client_reference_id`, checks the GBP amounts match, and only moves open orders forward, so duplicate or late events change nothing.
+
 Payment methods are not hard-coded: turn them on or off in the Stripe Dashboard (Settings > Payment methods). Card, Apple Pay, Google Pay and Link work out of the box.
 
 ## Setup checklist
 
 1. **Stripe account**: use a sandbox while testing.
-2. **Restricted API key** (Developers > API keys > Create restricted key): Checkout Sessions *Write*, Shipping rates *Read*. Add a permission only if Stripe's logs show a 403.
+2. **Restricted API key** (Developers > API keys > Create restricted key): Checkout Sessions *Write*, Shipping rates *Read*, Charges *Read* (for refunds). Add a permission only if Stripe's logs show a 403.
 3. **Netlify environment variables** (Site configuration > Environment variables), never in the repo:
    - `STRIPE_SECRET_KEY` (the restricted `rk_...` key)
    - `STRIPE_WEBHOOK_SECRET` (`whsec_...`, from step 4)
@@ -25,6 +27,10 @@ Payment methods are not hard-coded: turn them on or off in the Stripe Dashboard 
 4. **Webhook endpoint** (Developers > Webhooks > Add destination): URL `https://www.abstractacrylics.co.uk/api/stripe-webhook`, events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.refunded`.
 5. **Local testing**: `stripe listen --forward-to localhost:4321/api/stripe-webhook` and use the printed `whsec_` in `.env`. Test card `4242 4242 4242 4242`, any future date, any CVC.
 6. **Before going live**: business details and payout bank account in Stripe, statement descriptor (e.g. `ABSTRACT ACRYLICS`), branding (Settings > Branding), live keys + live webhook, and Stripe's go-live checklist: https://docs.stripe.com/get-started/checklist/go-live
+
+## Tests
+
+`npm test` runs the checkout and webhook routes with Stripe and Supabase mocked: failed Stripe call, duplicate webhook, retry after completion, an old `expired` after payment, a webhook before the order exists, async payments, amount mismatch, Adaptive Pricing, an original sold elsewhere, expiry and refunds.
 
 ## Not done yet
 

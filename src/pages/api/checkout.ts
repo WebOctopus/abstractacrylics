@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import type Stripe from 'stripe';
-import { CartError, parseCartItems, priceCart } from '../../lib/pricing';
+import { CartError, parseCartItems, priceCart, type PricedCart, type ShippingRegion } from '../../lib/pricing';
 import { allowedCountries, parseRegion } from '../../lib/payments/regions';
 import { releaseOriginals, reserveOriginals } from '../../lib/payments/originals';
 import { stripe } from '../../lib/payments/stripe';
@@ -10,7 +10,8 @@ import { siteUrl } from '../../lib/payments/env';
 export const prerender = false;
 
 // Tags sessions in the Stripe Dashboard so this checkout flow can be tracked.
-const INTEGRATION_ID = 'aa-shop-checkout-qzvhmrta';
+// Integration shape accepted by Stripe's implementation planner.
+const INTEGRATION_ID = 'hosted_web_0001';
 // Stripe's minimum session lifetime is 30 minutes; originals are held a little longer.
 const SESSION_MINUTES = 30;
 const HOLD_MINUTES = 35;
@@ -28,6 +29,7 @@ export const POST: APIRoute = async ({ request }) => {
 
   const orderRef = crypto.randomUUID();
   let heldOriginals: string[] = [];
+  let orderSaved = false;
 
   try {
     const items = parseCartItems((body as { items?: unknown })?.items);
@@ -43,77 +45,24 @@ export const POST: APIRoute = async ({ request }) => {
     }
     heldOriginals = originalIds;
 
-    const base = siteUrl();
-    const { shipping } = cart;
-    const params: Stripe.Checkout.SessionCreateParams = {
-      mode: 'payment',
+    // Record the order before calling Stripe, so a payment can never arrive for an
+    // order we don't know about. Its id is our reference on the Stripe session.
+    const { error: orderErr } = await db.from('orders').insert({
+      id: orderRef,
+      status: 'pending',
       currency: cart.currency,
-      client_reference_id: orderRef,
-      metadata: { order_ref: orderRef, region },
-      payment_intent_data: { metadata: { order_ref: orderRef } },
-      integration_identifier: INTEGRATION_ID,
-      expires_at: Math.floor(Date.now() / 1000) + SESSION_MINUTES * 60,
-      line_items: cart.lines.map((l) => ({
-        quantity: l.quantity,
-        price_data: {
-          currency: cart.currency,
-          unit_amount: l.unitPricePence,
-          product_data: {
-            name: l.variantLabel ? `${l.title} (${l.variantLabel})` : l.title,
-            images: l.imageUrl?.startsWith('https://') ? [l.imageUrl] : undefined,
-            metadata: { artwork_id: l.artworkId, kind: l.kind, print_variant_id: l.printVariantId ?? '' },
-          },
-        },
-      })),
-      shipping_address_collection: { allowed_countries: allowedCountries(region) },
-      shipping_options: [
-        {
-          shipping_rate_data: {
-            type: 'fixed_amount',
-            display_name: shipping.label,
-            fixed_amount: { amount: shipping.amountPence, currency: cart.currency },
-            delivery_estimate:
-              shipping.minDays && shipping.maxDays
-                ? {
-                    minimum: { unit: 'business_day', value: shipping.minDays },
-                    maximum: { unit: 'business_day', value: shipping.maxDays },
-                  }
-                : undefined,
-            metadata: { shipping_rate_ids: shipping.rateIds.join(',') },
-          },
-        },
-      ],
-      phone_number_collection: { enabled: true },
-      success_url: `${base}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${base}/checkout/cancelled`,
-      // Payment methods are left to the Stripe Dashboard (dynamic payment methods).
-    };
-
-    const session = await stripe().checkout.sessions.create(params, { idempotencyKey: `checkout-${orderRef}` });
-
-    // Record the order as pending. The webhook is the only thing that marks it paid.
-    const { data: order, error: orderErr } = await db
-      .from('orders')
-      .insert({
-        stripe_checkout_session_id: session.id,
-        status: 'pending',
-        currency: cart.currency,
-        subtotal_pence: cart.subtotalPence,
-        shipping_pence: shipping.amountPence,
-        total_pence: cart.totalPence,
-        shipping_rate_name: shipping.label,
-        shipping_region: region,
-      })
-      .select('id')
-      .single();
-    if (orderErr) {
-      await stripe().checkout.sessions.expire(session.id).catch(() => undefined);
-      throw orderErr;
-    }
+      subtotal_pence: cart.subtotalPence,
+      shipping_pence: cart.shipping.amountPence,
+      total_pence: cart.totalPence,
+      shipping_rate_name: cart.shipping.label,
+      shipping_region: region,
+    });
+    if (orderErr) throw orderErr;
+    orderSaved = true;
 
     const { error: itemsErr } = await db.from('order_items').insert(
       cart.lines.map((l) => ({
-        order_id: order.id,
+        order_id: orderRef,
         artwork_id: l.artworkId,
         print_variant_id: l.printVariantId,
         kind: l.kind,
@@ -123,17 +72,82 @@ export const POST: APIRoute = async ({ request }) => {
         quantity: l.quantity,
       })),
     );
-    if (itemsErr) {
-      await stripe().checkout.sessions.expire(session.id).catch(() => undefined);
-      throw itemsErr;
-    }
+    if (itemsErr) throw itemsErr;
 
-    // Holds are keyed on orderRef, which the webhook reads back from client_reference_id.
+    // The SDK retries network failures with the same idempotency key and params,
+    // so a retried create returns the original session rather than a second one.
+    const session = await stripe().checkout.sessions.create(sessionParams(orderRef, region, cart), {
+      idempotencyKey: `checkout-${orderRef}`,
+    });
+
+    // Store the Stripe id straight away. If this write fails the webhook still finds
+    // the order through client_reference_id and fills it in.
+    const { error: linkErr } = await db
+      .from('orders')
+      .update({ stripe_checkout_session_id: session.id })
+      .eq('id', orderRef);
+    if (linkErr) console.error('checkout: could not store session id', orderRef, linkErr.message);
+
     return json(200, { url: session.url });
   } catch (err) {
+    if (orderSaved) {
+      await supabaseAdmin().from('orders').update({ status: 'cancelled' }).eq('id', orderRef).eq('status', 'pending');
+    }
     if (heldOriginals.length) await releaseOriginals(heldOriginals, orderRef).catch(() => undefined);
     if (err instanceof CartError) return json(400, { error: err.message, code: err.code, artworkId: err.artworkId });
     console.error('checkout failed', err instanceof Error ? err.message : err);
     return json(500, { error: 'Sorry, we could not start checkout. Please try again.' });
   }
 };
+
+export function sessionParams(orderRef: string, region: ShippingRegion, cart: PricedCart): Stripe.Checkout.SessionCreateParams {
+  const base = siteUrl();
+  const { shipping } = cart;
+  return {
+    mode: 'payment',
+    ui_mode: 'hosted_page',
+    origin_context: 'web',
+    integration_identifier: INTEGRATION_ID,
+    currency: cart.currency,
+    client_reference_id: orderRef,
+    metadata: { order_ref: orderRef, region },
+    payment_intent_data: { metadata: { order_ref: orderRef } },
+    expires_at: Math.floor(Date.now() / 1000) + SESSION_MINUTES * 60,
+    // Shows prices in the buyer's local currency; we're still paid in GBP.
+    adaptive_pricing: { enabled: true },
+    line_items: cart.lines.map((l) => ({
+      quantity: l.quantity,
+      price_data: {
+        currency: cart.currency,
+        unit_amount: l.unitPricePence,
+        product_data: {
+          name: l.variantLabel ? `${l.title} (${l.variantLabel})` : l.title,
+          images: l.imageUrl?.startsWith('https://') ? [l.imageUrl] : undefined,
+          metadata: { artwork_id: l.artworkId, kind: l.kind, print_variant_id: l.printVariantId ?? '' },
+        },
+      },
+    })),
+    shipping_address_collection: { allowed_countries: allowedCountries(region) },
+    shipping_options: [
+      {
+        shipping_rate_data: {
+          type: 'fixed_amount',
+          display_name: shipping.label,
+          fixed_amount: { amount: shipping.amountPence, currency: cart.currency },
+          delivery_estimate:
+            shipping.minDays && shipping.maxDays
+              ? {
+                  minimum: { unit: 'business_day', value: shipping.minDays },
+                  maximum: { unit: 'business_day', value: shipping.maxDays },
+                }
+              : undefined,
+          metadata: { shipping_rate_ids: shipping.rateIds.join(',') },
+        },
+      },
+    ],
+    phone_number_collection: { enabled: true },
+    success_url: `${base}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${base}/checkout/cancelled`,
+    // Payment methods (cards, Link, wallets) are managed in the Dashboard: dynamic payment methods.
+  };
+}
