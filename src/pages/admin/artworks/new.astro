@@ -1,0 +1,38 @@
+---
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import ArtworkFields from '../../../components/admin/ArtworkFields.astro';
+import { requireAdmin } from '../../../lib/admin/auth';
+import { parseArtwork, dbMessage } from '../../../lib/admin/artworks';
+import { withMsg } from '../../../lib/admin/form';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+
+let errors: string[] = [];
+let draft: Record<string, any> | null = null;
+
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  const { values, errors: errs } = parseArtwork(fd);
+  errors = errs;
+  draft = values;
+  if (!errors.length) {
+    const row = { ...values, ...(values.status === 'published' ? { published_at: new Date().toISOString() } : {}) };
+    const { data, error } = await supabase.from('artworks').insert(row).select('id').single();
+    if (error) errors = [dbMessage(error)];
+    else return Astro.redirect(withMsg(`/admin/artworks/${data.id}`, 'saved', 'Artwork created. Now add photos and print options.'), 303);
+  }
+}
+---
+<AdminLayout title="Add artwork" email={user.email}>
+  <p><a href="/admin/artworks">← All artworks</a></p>
+  <h1>Add artwork</h1>
+  {errors.length > 0 && <div class="flash err" role="alert">{errors.map((e) => <div>{e}</div>)}</div>}
+  <form method="post" class="card">
+    <ArtworkFields a={draft} />
+    <p class="muted">You can add photos and print sizes after saving.</p>
+    <button type="submit">Create artwork</button>
+  </form>
+</AdminLayout>

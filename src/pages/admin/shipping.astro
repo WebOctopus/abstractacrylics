@@ -1,0 +1,141 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { requireAdmin } from '../../lib/admin/auth';
+import { dbMessage } from '../../lib/admin/artworks';
+import { str, optInt, poundsToPence, penceToPounds, withMsg } from '../../lib/admin/form';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+const here = '/admin/shipping';
+const REGIONS = { uk: 'UK', europe: 'Europe', world: 'Rest of world' } as const;
+const TYPES = { original: 'Original painting', print: 'Print' } as const;
+let errors: string[] = [];
+
+function money(fd: FormData, key: string, label: string, errs: string[]) {
+  const v = poundsToPence(str(fd, key));
+  if (v === null) return 0;
+  if (Number.isNaN(v)) { errs.push(`${label} must be a number like 4.50.`); return 0; }
+  return v;
+}
+function readRate(fd: FormData, p: string) {
+  const errs: string[] = [];
+  const name = str(fd, `${p}name`);
+  const region = str(fd, `${p}region`);
+  const applies_to = str(fd, `${p}item_type`);
+  if (!name) errs.push('Each rate needs a name.');
+  if (!(region in REGIONS)) errs.push('Pick a region.');
+  if (!(applies_to in TYPES)) errs.push('Pick original or print.');
+  return {
+    errs,
+    row: {
+      name, region, applies_to,
+      amount_pence: money(fd, `${p}base`, 'First item price', errs),
+      additional_item_pence: money(fd, `${p}additional`, 'Each extra item', errs),
+      packaging_pence: money(fd, `${p}packaging`, 'Packaging', errs),
+      min_days: optInt(fd, `${p}min_days`),
+      max_days: optInt(fd, `${p}max_days`),
+      sort_order: optInt(fd, `${p}order`) ?? 0,
+      active: fd.get(`${p}active`) === 'on',
+    },
+  };
+}
+
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  const action = str(fd, '_action');
+  if (action === 'add') {
+    const { errs, row } = readRate(fd, 'new_');
+    errors = errs;
+    if (!errors.length) {
+      const { error } = await supabase.from('shipping_rates').insert(row);
+      if (error) errors = [dbMessage(error)];
+      else return Astro.redirect(withMsg(here, 'saved', `Added ${row.name}.`), 303);
+    }
+  }
+  if (action === 'save') {
+    const ids = fd.getAll('id').map(String).filter((s) => /^[0-9a-f-]{36}$/i.test(s));
+    for (const id of ids) {
+      const { errs, row } = readRate(fd, `${id}_`);
+      if (errs.length) { errors.push(...errs); continue; }
+      const { error } = await supabase.from('shipping_rates').update(row).eq('id', id);
+      if (error) errors.push(dbMessage(error));
+    }
+    if (!errors.length) return Astro.redirect(withMsg(here, 'saved', 'Shipping rates saved.'), 303);
+  }
+  if (action === 'delete') {
+    const { error } = await supabase.from('shipping_rates').delete().eq('id', str(fd, 'id'));
+    if (error) errors = [error.code === '23503' ? 'This rate is used by past orders. Untick "Active" instead.' : dbMessage(error)];
+    else return Astro.redirect(withMsg(here, 'saved', 'Rate deleted.'), 303);
+  }
+}
+
+const { data: rates, error } = await supabase.from('shipping_rates')
+  .select('id, name, region, applies_to, amount_pence, additional_item_pence, packaging_pence, min_days, max_days, sort_order, active')
+  .order('applies_to').order('region').order('sort_order').order('name');
+---
+<AdminLayout title="Shipping" email={user.email} wide>
+  <h1>Shipping and packaging</h1>
+  <p class="muted">For each region and item type: the first item costs <strong>first item + packaging</strong>, and each extra item of that type adds <strong>each extra item</strong>. Originals and prints are charged separately, so big canvases and rolled prints can have different rates. If several active rates match the same region and type, the one with the lowest order number is used.</p>
+  {errors.length > 0 && <div class="flash err" role="alert">{errors.map((e) => <div>{e}</div>)}</div>}
+  {error && <p class="flash err">Could not load rates: {error.message}</p>}
+
+  {rates && rates.length > 0 && (
+    <form method="post" class="card">
+      <input type="hidden" name="_action" value="save" />
+      <table>
+        <thead><tr><th>Name</th><th>Region</th><th>For</th><th>First item £</th><th>Each extra £</th><th>Packaging £</th><th>Delivery days</th><th>Order</th><th>Active</th><th></th></tr></thead>
+        <tbody>
+          {rates.map((r) => (
+            <tr>
+              <td><input type="hidden" name="id" value={r.id} /><input type="text" name={`${r.id}_name`} value={r.name} required /></td>
+              <td><select name={`${r.id}_region`}>{Object.entries(REGIONS).map(([v, l]) => <option value={v} selected={r.region === v}>{l}</option>)}</select></td>
+              <td><select name={`${r.id}_item_type`}>{Object.entries(TYPES).map(([v, l]) => <option value={v} selected={r.applies_to === v}>{l}</option>)}</select></td>
+              <td><input type="text" inputmode="decimal" name={`${r.id}_base`} value={penceToPounds(r.amount_pence)} /></td>
+              <td><input type="text" inputmode="decimal" name={`${r.id}_additional`} value={penceToPounds(r.additional_item_pence)} /></td>
+              <td><input type="text" inputmode="decimal" name={`${r.id}_packaging`} value={penceToPounds(r.packaging_pence)} /></td>
+              <td class="days"><input type="number" min="0" name={`${r.id}_min_days`} value={r.min_days ?? ''} aria-label="Min days" />–<input type="number" min="0" name={`${r.id}_max_days`} value={r.max_days ?? ''} aria-label="Max days" /></td>
+              <td><input type="number" name={`${r.id}_order`} value={r.sort_order} style="width: 4.5rem" aria-label="Order" /></td>
+              <td><input type="checkbox" name={`${r.id}_active`} checked={r.active} aria-label="Active" /></td>
+              <td><button class="danger small" type="submit" form={`del-${r.id}`}>Delete</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p><button type="submit">Save changes</button></p>
+    </form>
+  )}
+  {rates?.map((r) => (
+    <form id={`del-${r.id}`} method="post" style="display:none" data-confirm={`Delete ${r.name}?`}>
+      <input type="hidden" name="_action" value="delete" /><input type="hidden" name="id" value={r.id} />
+    </form>
+  ))}
+
+  <form method="post" class="card">
+    <input type="hidden" name="_action" value="add" />
+    <h2>Add a rate</h2>
+    <div class="grid">
+      <div class="field"><label for="new_name">Name</label><input id="new_name" type="text" name="new_name" placeholder="e.g. UK tracked courier" required /></div>
+      <div class="field"><label for="new_region">Region</label><select id="new_region" name="new_region">{Object.entries(REGIONS).map(([v, l]) => <option value={v}>{l}</option>)}</select></div>
+      <div class="field"><label for="new_item_type">For</label><select id="new_item_type" name="new_item_type">{Object.entries(TYPES).map(([v, l]) => <option value={v}>{l}</option>)}</select></div>
+      <div class="field"><label for="new_base">First item £</label><input id="new_base" type="text" inputmode="decimal" name="new_base" placeholder="12.00" /></div>
+      <div class="field"><label for="new_additional">Each extra £</label><input id="new_additional" type="text" inputmode="decimal" name="new_additional" placeholder="3.00" /></div>
+      <div class="field"><label for="new_packaging">Packaging £</label><input id="new_packaging" type="text" inputmode="decimal" name="new_packaging" placeholder="5.00" /></div>
+      <div class="field"><label for="new_min_days">Delivery days (min)</label><input id="new_min_days" type="number" min="0" name="new_min_days" placeholder="2" /></div>
+      <div class="field"><label for="new_max_days">Delivery days (max)</label><input id="new_max_days" type="number" min="0" name="new_max_days" placeholder="4" /></div>
+      <div class="field"><label for="new_order">Order</label><input id="new_order" type="number" name="new_order" value="0" /></div>
+    </div>
+    <label class="check"><input type="checkbox" name="new_active" checked /> Active</label>
+    <p><button type="submit">Add rate</button></p>
+  </form>
+</AdminLayout>
+<script>
+  for (const f of document.querySelectorAll<HTMLFormElement>('form[data-confirm]')) {
+    f.addEventListener('submit', (e) => { if (!confirm(f.dataset.confirm!)) e.preventDefault(); });
+  }
+</script>
+<style>
+  .days { white-space: nowrap; }
+  .days input { width: 3.5rem; display: inline-block; }
+</style>

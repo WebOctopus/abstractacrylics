@@ -1,0 +1,127 @@
+---
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import { requireAdmin } from '../../../lib/admin/auth';
+import { dbMessage } from '../../../lib/admin/artworks';
+import { str, optStr, formatGBP, withMsg } from '../../../lib/admin/form';
+import { ORDER_STATUS_LABEL, ADMIN_SETTABLE, type OrderStatus } from '../../../lib/admin/orders';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+const id = Astro.params.id ?? '';
+if (!/^[0-9a-f-]{36}$/i.test(id)) return Astro.redirect('/admin/orders', 303);
+const here = `/admin/orders/${id}`;
+let errors: string[] = [];
+
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  const { data: cur } = await supabase.from('orders').select('status, shipped_at').eq('id', id).maybeSingle();
+  const next = str(fd, 'status') as OrderStatus;
+  const patch: Record<string, unknown> = {
+    notes: optStr(fd, 'notes'),
+    tracking_number: optStr(fd, 'tracking_number'),
+    needs_review: fd.get('needs_review') === 'on',
+  };
+  if (!patch.needs_review) patch.review_reason = null;
+  if (cur && next && next !== cur.status) {
+    if (!ADMIN_SETTABLE.includes(next)) errors.push('That status can only be set by the payment system.');
+    else {
+      patch.status = next;
+      if (next === 'shipped' && !cur.shipped_at) patch.shipped_at = new Date().toISOString();
+    }
+  }
+  if (!errors.length) {
+    const { error } = await supabase.from('orders').update(patch).eq('id', id);
+    if (error) errors = [dbMessage(error)];
+    else return Astro.redirect(withMsg(here, 'saved', 'Order updated.'), 303);
+  }
+}
+
+const [{ data: o }, { data: items }] = await Promise.all([
+  supabase.from('orders').select('*').eq('id', id).maybeSingle(),
+  supabase.from('order_items').select('id, kind, title, variant_label, unit_price_pence, quantity, artwork_id').eq('order_id', id),
+]);
+if (!o) return Astro.redirect(withMsg('/admin/orders', 'error', 'Order not found.'), 303);
+
+const addr = (o.shipping_address ?? {}) as Record<string, any>;
+const a = (addr.address ?? addr) as Record<string, string | null>;
+const addressLines = [addr.name, a.line1, a.line2, a.city, a.state, a.postal_code, a.country].filter(Boolean);
+const date = (s: string | null) => (s ? new Date(s).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' }) : '—');
+const options = Array.from(new Set([o.status as OrderStatus, ...ADMIN_SETTABLE]));
+---
+<AdminLayout title={`Order ${o.order_number}`} email={user.email}>
+  <p><a href="/admin/orders">← All orders</a></p>
+  <div class="spread">
+    <h1>Order {o.order_number}</h1>
+    <span class="pill">{ORDER_STATUS_LABEL[o.status as OrderStatus] ?? o.status}</span>
+  </div>
+  {errors.length > 0 && <div class="flash err" role="alert">{errors.map((e) => <div>{e}</div>)}</div>}
+  {o.needs_review && <p class="flash err"><strong>Needs review:</strong> {o.review_reason ?? 'flagged by the payment system'}</p>}
+
+  <div class="cols">
+    <section class="card">
+      <h2>Customer</h2>
+      <p>{o.customer_name ?? '—'}<br />{o.customer_email && <a href={`mailto:${o.customer_email}`}>{o.customer_email}</a>}<br />{o.customer_phone ?? ''}</p>
+      <h2>Ship to</h2>
+      <p>{addressLines.length ? addressLines.map((l) => <>{l}<br /></>) : '—'}</p>
+    </section>
+    <section class="card">
+      <h2>Timeline</h2>
+      <dl>
+        <dt>Created</dt><dd>{date(o.created_at)}</dd>
+        <dt>Paid</dt><dd>{date(o.paid_at)}</dd>
+        <dt>Shipped</dt><dd>{date(o.shipped_at)}</dd>
+      </dl>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Items</h2>
+    <table>
+      <thead><tr><th>Item</th><th>Type</th><th>Qty</th><th>Price</th></tr></thead>
+      <tbody>
+        {items?.map((i) => (
+          <tr>
+            <td>{i.artwork_id ? <a href={`/admin/artworks/${i.artwork_id}`}>{i.title}</a> : i.title}</td>
+            <td>{i.kind === 'original' ? 'Original' : `Print${i.variant_label ? `, ${i.variant_label}` : ''}`}</td>
+            <td>{i.quantity}</td>
+            <td>{formatGBP(i.unit_price_pence * i.quantity)}</td>
+          </tr>
+        ))}
+        <tr><td colspan="3" class="muted">Subtotal</td><td>{formatGBP(o.subtotal_pence)}</td></tr>
+        <tr><td colspan="3" class="muted">Shipping {o.shipping_rate_name ? `(${o.shipping_rate_name})` : ''}</td><td>{formatGBP(o.shipping_pence)}</td></tr>
+        <tr><td colspan="3"><strong>Total</strong></td><td><strong>{formatGBP(o.total_pence)}</strong></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <form method="post" class="card">
+    <h2>Update</h2>
+    <div class="grid">
+      <div class="field">
+        <label for="status">Status</label>
+        <select id="status" name="status">
+          {options.map((s) => <option value={s} selected={s === o.status}>{ORDER_STATUS_LABEL[s]}</option>)}
+        </select>
+      </div>
+      <div class="field">
+        <label for="tracking_number">Tracking number</label>
+        <input id="tracking_number" name="tracking_number" type="text" value={o.tracking_number ?? ''} />
+      </div>
+    </div>
+    <div class="field">
+      <label for="notes">Private notes</label>
+      <textarea id="notes" name="notes">{o.notes ?? ''}</textarea>
+    </div>
+    <label class="check"><input type="checkbox" name="needs_review" checked={o.needs_review} /> Needs review</label>
+    <p class="muted">Changing status here does not email the customer or refund anything. Refunds are done in Stripe.</p>
+    <button type="submit">Save</button>
+  </form>
+</AdminLayout>
+<style>
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.25rem; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+</style>
