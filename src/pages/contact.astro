@@ -1,19 +1,20 @@
 ---
-// ASSUMPTION: the shop scaffold provides src/layouts/Layout.astro with a `title` prop.
 import Layout from '../layouts/Layout.astro';
 import EnquiryForm from '../components/EnquiryForm.astro';
 
-export const prerender = false; // reads ?error= from the URL
+export const prerender = false; // reads ?error= and ?artwork= from the URL
+const artwork = Astro.url.searchParams.get('artwork')?.slice(0, 200) || undefined;
 ---
 
-<Layout title="Contact | Abstract Acrylics">
+<Layout title="Contact" description="Get in touch about original abstract paintings, prints or commissions.">
   <main class="contact">
     <h1>Get in touch</h1>
     <p>
       Questions about a piece, print sizes, shipping, or a commission? Send a message and I'll get back to
       you, usually within a couple of days.
     </p>
-    <EnquiryForm />
+    {artwork && <p class="contact__about">Your message is about <strong>{artwork}</strong>.</p>}
+    <EnquiryForm artwork={artwork} topic={artwork ? 'Original artwork' : 'General'} />
   </main>
 </Layout>
 

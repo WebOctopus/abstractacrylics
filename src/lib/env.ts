@@ -7,8 +7,8 @@
  * Never import this from client-side code.
  */
 export function serverEnv(name: string): string | undefined {
-  const fromProcess =
-    typeof process !== 'undefined' && process.env ? process.env[name] : undefined;
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  const fromProcess = proc?.env?.[name];
   if (fromProcess) return fromProcess;
   const fromMeta = (import.meta as any).env?.[name];
   return typeof fromMeta === 'string' && fromMeta.length > 0 ? fromMeta : undefined;

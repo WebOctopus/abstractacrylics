@@ -1,0 +1,38 @@
+---
+import type { Artwork } from '../lib/catalogue';
+import { fromPrice, isOriginalAvailable } from '../lib/catalogue';
+import { formatPence, formatSize } from '../lib/format';
+
+interface Props { artwork: Artwork }
+const { artwork: a } = Astro.props;
+const img = a.images[0];
+const from = fromPrice(a);
+const originalAvailable = isOriginalAvailable(a);
+const originalSold = a.original_status === 'sold';
+---
+<a class="card" href={`/shop/${a.slug}`}>
+  <div class="frame">
+    {img?.url
+      ? <img src={img.url} alt={img.alt ?? a.title} loading="lazy" decoding="async" />
+      : <div class="placeholder" aria-hidden="true"></div>}
+    {originalSold && <span class="badge sold tag">Original sold</span>}
+    {originalAvailable && <span class="badge tag">Original available</span>}
+  </div>
+  <div class="meta">
+    <h3>{a.title}</h3>
+    <p class="muted">{[a.medium, formatSize(a.width_cm, a.height_cm)].filter(Boolean).join(' · ')}</p>
+    {from != null && <p class="price">From {formatPence(from)}</p>}
+  </div>
+</a>
+<style>
+  .card { text-decoration: none; display: block; }
+  .frame { position: relative; aspect-ratio: 4 / 5; background: var(--white); border: 1px solid var(--line); overflow: hidden; }
+  .frame img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.4s; }
+  .card:hover .frame img { transform: scale(1.03); }
+  .placeholder { width: 100%; height: 100%; background: linear-gradient(135deg, #f2c14e 0 30%, #d6452b 30% 55%, #1f3a5f 55% 100%); opacity: 0.25; }
+  .tag { position: absolute; top: 0.75rem; left: 0.75rem; }
+  .meta { padding-top: 0.9rem; }
+  h3 { font-size: 1.2rem; margin: 0 0 0.2rem; }
+  .meta p { margin: 0; font-size: 0.9rem; }
+  .price { font-weight: 600; margin-top: 0.35rem !important; }
+</style>

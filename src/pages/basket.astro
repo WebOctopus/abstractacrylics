@@ -1,0 +1,190 @@
+---
+import Layout from '../layouts/Layout.astro';
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+<Layout title="Your basket">
+  <section class="section">
+    <div class="container">
+      <h1>Your basket</h1>
+      <div data-basket-root>
+        <p class="muted" data-loading>Loading your basket…</p>
+      </div>
+    </div>
+  </section>
+
+  <template id="basket-template">
+    <div class="basket">
+      <ul class="lines" data-lines></ul>
+      <aside class="summary">
+        <label for="region">Delivery to</label>
+        <select id="region" data-region>
+          <option value="uk">United Kingdom</option>
+          <option value="europe">Europe</option>
+          <option value="world">Rest of the world</option>
+        </select>
+        <dl>
+          <div><dt>Subtotal</dt><dd data-subtotal></dd></div>
+          <div><dt>Delivery <span class="muted small" data-shipping-label></span></dt><dd data-shipping></dd></div>
+          <div class="total"><dt>Total</dt><dd data-total></dd></div>
+        </dl>
+        <p class="muted small" data-eta></p>
+        <button class="btn" type="button" data-checkout>Checkout securely</button>
+        <p class="notice error" data-error hidden></p>
+      </aside>
+    </div>
+  </template>
+</Layout>
+
+<script>
+  import { readBasket, readRegion, writeRegion, setQuantity, removeFromBasket, type BasketItem } from '../lib/basket';
+  import type { PricedCart, PricedLine, ShippingRegion } from '../lib/pricing';
+
+  const root = document.querySelector<HTMLElement>('[data-basket-root]')!;
+  const gbp = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' });
+  const money = (p: number) => gbp.format(p / 100);
+
+  function esc(s: string) {
+    return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+  }
+
+  function empty(msg = 'Your basket is empty.') {
+    root.innerHTML = `<p class="notice">${esc(msg)} <a href="/shop">Browse the shop →</a></p>`;
+  }
+
+  async function price(items: BasketItem[], region: ShippingRegion) {
+    const res = await fetch('/api/cart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items, region }),
+    });
+    return { ok: res.ok, data: await res.json() };
+  }
+
+  function lineKey(l: PricedLine): BasketItem {
+    return { artworkId: l.artworkId, kind: l.kind, printVariantId: l.printVariantId ?? undefined, quantity: l.quantity };
+  }
+
+  async function render() {
+    const items = readBasket();
+    if (!items.length) return empty();
+    const region = readRegion();
+    let result;
+    try {
+      result = await price(items, region);
+    } catch {
+      root.innerHTML = '<p class="notice error">Sorry, we could not load your basket. Please refresh.</p>';
+      return;
+    }
+    const { ok, data } = result;
+    if (!ok) {
+      // An item is no longer available: drop it and try again so the customer sees what's left.
+      if (data?.artworkId && (data.code === 'unavailable' || data.code === 'not_found')) {
+        items.filter((i) => i.artworkId === data.artworkId).forEach((i) => removeFromBasket(i));
+        alertOnce(data.error);
+        return render();
+      }
+      root.innerHTML = `<p class="notice error">${esc(data?.error ?? 'Something went wrong.')}</p>`;
+      return;
+    }
+    if (data.code === 'empty') return empty();
+    draw(data as PricedCart, region);
+  }
+
+  let pendingNotice = '';
+  function alertOnce(msg: string) { pendingNotice = msg; }
+
+  function draw(cart: PricedCart, region: ShippingRegion) {
+    const tpl = document.querySelector<HTMLTemplateElement>('#basket-template')!;
+    const node = tpl.content.cloneNode(true) as DocumentFragment;
+    const lines = node.querySelector('[data-lines]')!;
+    for (const l of cart.lines) {
+      const li = document.createElement('li');
+      li.className = 'line';
+      li.innerHTML = `
+        <a class="thumb" href="/shop/${encodeURIComponent(l.slug)}">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="">` : ''}</a>
+        <div class="info">
+          <a href="/shop/${encodeURIComponent(l.slug)}"><strong>${esc(l.title)}</strong></a>
+          <span class="muted">${esc(l.variantLabel ?? '')}</span>
+          <span>${money(l.unitPricePence)}</span>
+        </div>
+        <div class="qty">
+          ${l.kind === 'print'
+            ? `<input type="number" min="1" max="20" value="${l.quantity}" aria-label="Quantity" data-qty>`
+            : '<span class="muted small">1 of 1</span>'}
+          <button type="button" class="link" data-remove>Remove</button>
+        </div>
+        <div class="line-total">${money(l.lineTotalPence)}</div>`;
+      const key = lineKey(l);
+      li.querySelector('[data-remove]')!.addEventListener('click', () => { removeFromBasket(key); render(); });
+      li.querySelector<HTMLInputElement>('[data-qty]')?.addEventListener('change', (e) => {
+        const q = Math.max(0, Math.min(20, parseInt((e.target as HTMLInputElement).value, 10) || 0));
+        setQuantity(key, q);
+        render();
+      });
+      lines.appendChild(li);
+    }
+    node.querySelector('[data-subtotal]')!.textContent = money(cart.subtotalPence);
+    node.querySelector('[data-shipping]')!.textContent = money(cart.shipping.amountPence);
+    node.querySelector('[data-shipping-label]')!.textContent = cart.shipping.label ? `(${cart.shipping.label})` : '';
+    node.querySelector('[data-total]')!.textContent = money(cart.totalPence);
+    const { minDays, maxDays } = cart.shipping;
+    if (minDays != null && maxDays != null) {
+      node.querySelector('[data-eta]')!.textContent = `Usually arrives in ${minDays}–${maxDays} working days.`;
+    }
+    const regionSel = node.querySelector<HTMLSelectElement>('[data-region]')!;
+    regionSel.value = region;
+    regionSel.addEventListener('change', () => { writeRegion(regionSel.value as ShippingRegion); render(); });
+
+    const btn = node.querySelector<HTMLButtonElement>('[data-checkout]')!;
+    const err = node.querySelector<HTMLElement>('[data-error]')!;
+    if (pendingNotice) { err.textContent = pendingNotice; err.hidden = false; pendingNotice = ''; }
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      err.hidden = true;
+      try {
+        const res = await fetch('/api/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: readBasket(), region: readRegion() }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.url) {
+          window.location.href = data.url;
+          return;
+        }
+        err.textContent = data.error ?? 'Checkout is unavailable right now. Please try again.';
+        err.hidden = false;
+      } catch {
+        err.textContent = 'Could not reach checkout. Please check your connection and try again.';
+        err.hidden = false;
+      }
+      btn.disabled = false;
+    });
+
+    root.replaceChildren(node);
+  }
+
+  render();
+</script>
+
+<style is:global>
+  .basket { display: grid; gap: 2.5rem; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; margin-top: 2rem; }
+  @media (max-width: 860px) { .basket { grid-template-columns: 1fr; } }
+  .basket .lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; }
+  .basket .line { display: grid; grid-template-columns: 90px 1fr auto auto; gap: 1rem; align-items: center; padding: 1rem; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
+  .basket .thumb { width: 90px; height: 90px; background: var(--paper); display: block; }
+  .basket .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .basket .info { display: grid; gap: 0.15rem; }
+  .basket .info a { text-decoration: none; }
+  .basket .qty { display: grid; gap: 0.3rem; justify-items: end; }
+  .basket .qty input { width: 4.5rem; }
+  .basket .link { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font: inherit; font-size: 0.85rem; }
+  .basket .line-total { font-weight: 600; min-width: 5rem; text-align: right; }
+  @media (max-width: 560px) { .basket .line { grid-template-columns: 70px 1fr; } .basket .thumb { width: 70px; height: 70px; } }
+  .basket .summary { display: grid; gap: 0.8rem; padding: 1.5rem; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); position: sticky; top: 90px; }
+  .basket dl { margin: 0.5rem 0 0; display: grid; gap: 0.5rem; }
+  .basket dl div { display: flex; justify-content: space-between; gap: 1rem; }
+  .basket dt, .basket dd { margin: 0; }
+  .basket .total { border-top: 1px solid var(--line); padding-top: 0.6rem; font-weight: 600; font-size: 1.15rem; }
+  .basket .small, .small { font-size: 0.85rem; }
+</style>

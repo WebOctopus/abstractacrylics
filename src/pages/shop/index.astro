@@ -1,0 +1,46 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import ArtworkCard from '../../components/ArtworkCard.astro';
+import { createPublicClient, isSupabaseConfigured } from '../../lib/supabase';
+import { listArtworks, isOriginalAvailable, type Artwork } from '../../lib/catalogue';
+
+const filter = Astro.url.searchParams.get('show') ?? 'all';
+let artworks: Artwork[] = [];
+let loadError = false;
+if (isSupabaseConfigured()) {
+  try {
+    artworks = await listArtworks(createPublicClient());
+  } catch (e) {
+    console.error('Shop: could not load artworks', e);
+    loadError = true;
+  }
+}
+const shown = artworks.filter((a) =>
+  filter === 'originals' ? isOriginalAvailable(a) : filter === 'prints' ? a.prints.length > 0 : true,
+);
+const tabs = [
+  { key: 'all', label: 'All work' },
+  { key: 'originals', label: 'Originals available' },
+  { key: 'prints', label: 'Prints' },
+];
+Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=120, stale-while-revalidate=600');
+---
+<Layout title="Shop" description="Buy original abstract acrylic paintings and fine-art prints.">
+  <section class="section">
+    <div class="container">
+      <p class="eyebrow">Shop</p>
+      <h1>The collection</h1>
+      <nav class="tabs" aria-label="Filter">
+        {tabs.map((t) => <a href={t.key === 'all' ? '/shop' : `/shop?show=${t.key}`} aria-current={filter === t.key ? 'page' : undefined}>{t.label}</a>)}
+      </nav>
+      {loadError && <p class="notice error">Sorry, the shop couldn't load just now. Please try again in a minute.</p>}
+      {!loadError && shown.length === 0 && <p class="notice">Nothing to show here yet. New paintings are on the way.</p>}
+      <div class="grid">{shown.map((a) => <ArtworkCard artwork={a} />)}</div>
+    </div>
+  </section>
+</Layout>
+<style>
+  .tabs { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1.5rem 0 2.5rem; }
+  .tabs a { text-decoration: none; padding: 0.45rem 0.95rem; border: 1px solid var(--line); border-radius: 999px; font-size: 0.9rem; background: var(--white); }
+  .tabs a[aria-current='page'] { background: var(--ink); color: var(--white); border-color: var(--ink); }
+</style>

@@ -1,0 +1,28 @@
+---
+const year = new Date().getFullYear();
+---
+<footer class="site-footer">
+  <div class="container cols">
+    <div>
+      <p class="logo">Abstract Acrylics</p>
+      <p class="muted">Original abstract acrylic paintings and fine-art prints, made in the UK.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="/shop">Shop</a>
+      <a href="/about">About</a>
+      <a href="/contact">Contact</a>
+      <a href="/delivery">Delivery &amp; returns</a>
+      <a href="https://www.facebook.com/jaysacrylicsuk" rel="noopener" target="_blank">Facebook</a>
+    </nav>
+  </div>
+  <div class="container small muted">© {year} Abstract Acrylics. All artwork © the artist.</div>
+</footer>
+<style>
+  .site-footer { border-top: 1px solid var(--line); margin-top: 4rem; padding: 3rem 0 2rem; background: var(--white); }
+  .cols { display: flex; justify-content: space-between; gap: 2rem; flex-wrap: wrap; }
+  .logo { font-family: var(--font-display); font-size: 1.25rem; margin: 0; }
+  nav { display: flex; flex-direction: column; gap: 0.4rem; }
+  nav a { text-decoration: none; }
+  nav a:hover { color: var(--accent); }
+  .small { font-size: 0.85rem; margin-top: 2rem; }
+</style>

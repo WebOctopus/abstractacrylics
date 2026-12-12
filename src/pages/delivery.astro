@@ -1,0 +1,54 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { createPublicClient, isSupabaseConfigured } from '../lib/supabase';
+import { formatPence } from '../lib/format';
+
+interface Rate { name: string; applies_to: string; region: string; amount_pence: number; additional_item_pence: number; packaging_pence: number; min_days: number | null; max_days: number | null }
+let rates: Rate[] = [];
+if (isSupabaseConfigured()) {
+  const { data } = await createPublicClient()
+    .from('shipping_rates')
+    .select('name,applies_to,region,amount_pence,additional_item_pence,packaging_pence,min_days,max_days,sort_order')
+    .eq('active', true)
+    .order('sort_order');
+  rates = (data ?? []) as Rate[];
+}
+const regionName: Record<string, string> = { uk: 'United Kingdom', europe: 'Europe', world: 'Rest of the world' };
+---
+<Layout title="Delivery & returns">
+  <section class="section">
+    <div class="container prose">
+      <p class="eyebrow">Delivery &amp; returns</p>
+      <h1>Delivery &amp; returns</h1>
+      <p>Originals are carefully wrapped, boxed and sent insured with a tracked courier. Prints are shipped flat or rolled in a rigid tube with tracking.</p>
+      {rates.length > 0 && (
+        <table>
+          <thead><tr><th>Service</th><th>To</th><th>First item</th><th>Each extra</th><th>Typical time</th></tr></thead>
+          <tbody>
+            {rates.map((r) => (
+              <tr>
+                <td>{r.name}</td>
+                <td>{regionName[r.region] ?? r.region}</td>
+                <td>{formatPence(r.amount_pence + r.packaging_pence)}</td>
+                <td>{formatPence(r.additional_item_pence)}</td>
+                <td>{r.min_days != null && r.max_days != null ? `${r.min_days}–${r.max_days} working days` : ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <!-- PLACEHOLDER POLICY: Jamie to confirm. -->
+      <h2>Returns</h2>
+      <p>If you're not happy with your purchase, let us know within 14 days of delivery and return it in its original condition and packaging for a full refund of the item price. Commissions and personalised work can't be returned unless faulty.</p>
+      <p>Arrived damaged? Please <a href="/contact">contact us</a> within 48 hours with photos and we'll put it right.</p>
+    </div>
+  </section>
+</Layout>
+<style>
+  .prose { max-width: 820px; }
+  .prose h2 { margin-top: 2.5rem; }
+  table { width: 100%; border-collapse: collapse; margin: 1.5rem 0; background: var(--white); font-size: 0.95rem; }
+  th, td { text-align: left; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; }
+  @media (max-width: 640px) { table { font-size: 0.8rem; } }
+</style>
