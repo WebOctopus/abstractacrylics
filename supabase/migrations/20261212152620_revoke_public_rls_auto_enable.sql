@@ -1,4 +1,4 @@
--- SG-20261212-03 (DRAFT, awaiting Jamie's approval)
+-- SG-20261212-03 (applied 12 Dec 2026 15:26 UTC after Jamie approved it)
 -- Project: Abstract Acrylics (xsnqvejywgnvmoetackm), build.
 -- What: Supabase created public.rls_auto_enable() (SECURITY DEFINER) with the project,
 -- callable by anon and signed-in users through /rest/v1/rpc/rls_auto_enable.
