@@ -11,8 +11,8 @@ import type { EnquiryData, OrderData } from '../email/templates';
  * Won stage; enquiries start in the first open stage.
  *
  * Env vars:
- *   MIROLA_WEBHOOK_URL     required to enable the push; the inbound webhook URL
- *                          shown on the Mirola workflow's Webhook Received trigger
+ *   MIROLA_WEBHOOK_URL        webhook URL of the "Website enquiries" workflow
+ *   MIROLA_ORDER_WEBHOOK_URL  webhook URL of the "Website orders" workflow
  *   MIROLA_WEBHOOK_SECRET  optional; sent as the X-Webhook-Secret header if set
  *
  * If MIROLA_WEBHOOK_URL is not set, pushes are skipped (logged) so the form
@@ -103,7 +103,12 @@ export function orderToMirola(o: OrderData): MirolaPayload {
 }
 
 export async function pushToMirola(payload: MirolaPayload): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
-  const url = serverEnv('MIROLA_WEBHOOK_URL');
+  // Each Mirola workflow has its own webhook URL: enquiries and orders go to
+  // separate workflows. Orders fall back to MIROLA_WEBHOOK_URL if unset.
+  const url =
+    payload.event === 'order'
+      ? serverEnv('MIROLA_ORDER_WEBHOOK_URL') ?? serverEnv('MIROLA_WEBHOOK_URL')
+      : serverEnv('MIROLA_WEBHOOK_URL');
   if (!url) {
     console.warn('[mirola] MIROLA_WEBHOOK_URL not set; skipping push', payload.event, payload.email);
     return { ok: true, skipped: true };

@@ -22,14 +22,13 @@ Every step is independent and logged; none can break checkout.
 3. In Netlify set `RESEND_API_KEY`, `ADMIN_NOTIFY_EMAIL`, and optionally `EMAIL_FROM` / `EMAIL_REPLY_TO`.
 
 ### Mirola
-Create one workflow in Mirola:
-- **Trigger:** Webhook Received, filtered to `source = abstractacrylics.co.uk`. Copy its inbound URL into Netlify as `MIROLA_WEBHOOK_URL`.
-- **Create Lead:** map `email`, `first_name`, `last_name`, `phone`; include payload tags.
-- **Create Opportunity:** name `{{payload.opportunity_name}}`, value `{{payload.opportunity_value}}`, source `Website`, in the sales pipeline.
-- **If/Else** on `payload.event = order` → **Move to Stage: Won**.
-- **Add Note:** `{{payload.note}}`.
+Two active workflows in Mirola, each with its own "Webhook Received" URL:
+- **Website enquiries**: Create Lead (payload tags) -> Create Opportunity at **Lead** -> Add Note. URL goes in `MIROLA_WEBHOOK_URL`.
+- **Website orders**: Create Lead (payload tags) -> Create Opportunity at **Closed Won** (value = order total) -> Add Note. URL goes in `MIROLA_ORDER_WEBHOOK_URL`.
 
-Until `MIROLA_WEBHOOK_URL` is set, Mirola pushes are skipped and everything else still works.
+There is no If/Else step. Mirola's webhook enrolments carry no contact, so an If/Else condition skips. Every tag the site sends must already exist under Settings > Tags: `website`, `enquiry`, `customer`, `bought-original`, `bought-print`.
+
+Until a URL is set, that push is skipped and everything else still works.
 
 ### Payload sent to Mirola
 ```json
