@@ -1,0 +1,135 @@
+---
+/**
+ * Contact / enquiry form. Posts to /api/enquiry.
+ * Works without JavaScript (normal form POST + redirect); with JS it submits
+ * via fetch and shows the result inline.
+ *
+ * Usage:
+ *   <EnquiryForm />                                       general contact page
+ *   <EnquiryForm artwork="Ocean Drift" topic="Original artwork" />   on a product page
+ */
+interface Props {
+  artwork?: string;
+  topic?: string;
+  heading?: string;
+}
+const { artwork, topic = 'General', heading } = Astro.props;
+const topics = ['General', 'Original artwork', 'Print', 'Commission', 'Order'];
+const error = Astro.url.searchParams.get('error');
+---
+
+<form class="enquiry-form" method="post" action="/api/enquiry" data-enquiry-form>
+  {heading && <h2>{heading}</h2>}
+
+  {error && (
+    <p class="enquiry-form__status enquiry-form__status--error" role="alert">
+      {error === 'send'
+        ? 'Sorry, your message could not be sent. Please try again.'
+        : 'Please check the form and try again.'}
+    </p>
+  )}
+
+  <div class="enquiry-form__row">
+    <label>
+      <span>Name</span>
+      <input name="name" type="text" autocomplete="name" required maxlength="120" />
+    </label>
+    <label>
+      <span>Email</span>
+      <input name="email" type="email" autocomplete="email" required maxlength="200" />
+    </label>
+  </div>
+
+  <div class="enquiry-form__row">
+    <label>
+      <span>Phone <small>(optional)</small></span>
+      <input name="phone" type="tel" autocomplete="tel" maxlength="40" />
+    </label>
+    <label>
+      <span>What's it about?</span>
+      <select name="topic">
+        {topics.map((t) => <option value={t} selected={t === topic}>{t}</option>)}
+      </select>
+    </label>
+  </div>
+
+  {artwork ? (
+    <input type="hidden" name="artwork" value={artwork} />
+  ) : (
+    <label>
+      <span>Artwork <small>(optional)</small></span>
+      <input name="artwork" type="text" maxlength="200" placeholder="Which piece are you asking about?" />
+    </label>
+  )}
+
+  <label>
+    <span>Message</span>
+    <textarea name="message" rows="6" required maxlength="5000"></textarea>
+  </label>
+
+  <!-- Honeypot: hidden from people, bots fill it in -->
+  <div class="enquiry-form__hp" aria-hidden="true">
+    <label>Leave this empty <input name="company_website" type="text" tabindex="-1" autocomplete="off" /></label>
+  </div>
+  <input type="hidden" name="page_url" value={Astro.url.href} />
+
+  <button type="submit">Send message</button>
+  <p class="enquiry-form__status" data-status role="status" aria-live="polite"></p>
+</form>
+
+<script>
+  document.querySelectorAll<HTMLFormElement>('[data-enquiry-form]').forEach((form) => {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const status = form.querySelector<HTMLElement>('[data-status]')!;
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      button.disabled = true;
+      status.className = 'enquiry-form__status';
+      status.textContent = 'Sending...';
+      try {
+        const res = await fetch(form.action, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(Object.fromEntries(new FormData(form).entries())),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          form.reset();
+          status.classList.add('enquiry-form__status--ok');
+          status.textContent = "Thanks, your message is on its way. You'll get a confirmation email shortly.";
+        } else {
+          status.classList.add('enquiry-form__status--error');
+          status.textContent = (data.errors && data.errors.join(' ')) || 'Sorry, something went wrong. Please try again.';
+        }
+      } catch {
+        status.classList.add('enquiry-form__status--error');
+        status.textContent = 'Sorry, something went wrong. Please try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+</script>
+
+<style>
+  .enquiry-form { display: grid; gap: 1rem; max-width: 40rem; }
+  .enquiry-form__row { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+  .enquiry-form label { display: grid; gap: 0.35rem; font-size: 0.95rem; }
+  .enquiry-form small { color: #777; font-weight: normal; }
+  .enquiry-form input,
+  .enquiry-form select,
+  .enquiry-form textarea {
+    font: inherit; padding: 0.7rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; width: 100%; box-sizing: border-box;
+  }
+  .enquiry-form input:focus,
+  .enquiry-form select:focus,
+  .enquiry-form textarea:focus { outline: 2px solid currentColor; outline-offset: 1px; }
+  .enquiry-form button {
+    justify-self: start; font: inherit; padding: 0.8rem 1.8rem; border: 0; border-radius: 4px; background: #1d1d1f; color: #fff; cursor: pointer;
+  }
+  .enquiry-form button:disabled { opacity: 0.6; cursor: wait; }
+  .enquiry-form__hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+  .enquiry-form__status:empty { display: none; }
+  .enquiry-form__status--ok { color: #1a7f37; }
+  .enquiry-form__status--error { color: #b42318; }
+</style>

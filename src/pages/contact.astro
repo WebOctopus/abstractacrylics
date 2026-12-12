@@ -1,0 +1,23 @@
+---
+// ASSUMPTION: the shop scaffold provides src/layouts/Layout.astro with a `title` prop.
+import Layout from '../layouts/Layout.astro';
+import EnquiryForm from '../components/EnquiryForm.astro';
+
+export const prerender = false; // reads ?error= from the URL
+---
+
+<Layout title="Contact | Abstract Acrylics">
+  <main class="contact">
+    <h1>Get in touch</h1>
+    <p>
+      Questions about a piece, print sizes, shipping, or a commission? Send a message and I'll get back to
+      you, usually within a couple of days.
+    </p>
+    <EnquiryForm />
+  </main>
+</Layout>
+
+<style>
+  .contact { max-width: 44rem; margin: 0 auto; padding: 3rem 1.25rem; }
+  .contact p { margin-bottom: 2rem; }
+</style>
