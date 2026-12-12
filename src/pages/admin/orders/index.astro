@@ -12,12 +12,17 @@ const { supabase, user } = auth;
 const status = Astro.url.searchParams.get('status') ?? '';
 const review = Astro.url.searchParams.get('review') === '1';
 let query = supabase.from('orders')
-  .select('id, order_number, status, customer_name, customer_email, total_pence, needs_review, created_at, paid_at, shipped_at')
+  .select('id, order_number, status, customer_name, customer_email, shipping_address, total_pence, needs_review, created_at, paid_at, shipped_at')
   .order('created_at', { ascending: false }).limit(200);
 if ((ORDER_STATUSES as readonly string[]).includes(status)) query = query.eq('status', status);
 else query = query.neq('status', 'expired');
 if (review) query = query.eq('needs_review', true);
 const { data: orders, error } = await query;
+const shipTo = (addr: any) => {
+  const a = addr?.address ?? addr;
+  if (!a) return '—';
+  return [a.city, a.postal_code, a.country].filter(Boolean).join(', ');
+};
 const date = (s: string | null) => (s ? new Date(s).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' }) : '');
 ---
 <AdminLayout title="Orders" email={user.email} wide>
@@ -34,13 +39,14 @@ const date = (s: string | null) => (s ? new Date(s).toLocaleString('en-GB', { da
   {orders && orders.length === 0 && <div class="card muted">No orders yet.</div>}
   {orders && orders.length > 0 && (
     <table>
-      <thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead>
+      <thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Send to</th><th>Total</th><th>Status</th></tr></thead>
       <tbody>
         {orders.map((o) => (
           <tr>
             <td><a href={`/admin/orders/${o.id}`}><strong>{o.order_number}</strong></a>{o.needs_review && <span class="pill sold"> Needs review</span>}</td>
             <td class="muted">{date(o.paid_at ?? o.created_at)}</td>
             <td>{o.customer_name ?? ''}<div class="muted small">{o.customer_email ?? ''}</div></td>
+            <td class="small">{shipTo(o.shipping_address)}</td>
             <td>{formatGBP(o.total_pence)}</td>
             <td><span class={`pill status-${o.status}`}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL] ?? o.status}</span></td>
           </tr>
