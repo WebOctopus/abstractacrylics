@@ -35,14 +35,14 @@ const [total, published, drafts, available, sizes, rates, toPack] = await Promis
     <a class="card stat" href="/admin/artworks?status=draft"><strong>{drafts}</strong><span>drafts</span></a>
     <a class="card stat" href="/admin/artworks?original=available"><strong>{available}</strong><span>originals for sale</span></a>
     <a class="card stat" href="/admin/print-sizes"><strong>{sizes}</strong><span>active print sizes</span></a>
-    <a class="card stat" href="/admin/shipping"><strong>{rates}</strong><span>active shipping rates</span></a>
+    <a class="card stat" href="/admin/shipping"><strong>{rates}</strong><span>active postage options</span></a>
   </div>
   <div class="card">
     <h2>How it works</h2>
     <ol class="muted">
       <li>Set up your <a href="/admin/print-sizes">print sizes</a> with default prices once.</li>
       <li>Add each <a href="/admin/artworks">artwork</a>: details, original price, photos, and which print sizes to offer (with optional price overrides).</li>
-      <li>Set <a href="/admin/shipping">shipping rates</a> for originals and prints by region.</li>
+      <li>Set <a href="/admin/shipping">postage and packaging</a> for originals and prints by region.</li>
       <li>Change an artwork to <em>Published</em> when it is ready to appear in the shop.</li>
     </ol>
   </div>

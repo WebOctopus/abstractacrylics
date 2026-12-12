@@ -46,7 +46,11 @@ if (!o) return Astro.redirect(withMsg('/admin/orders', 'error', 'Order not found
 
 const addr = (o.shipping_address ?? {}) as Record<string, any>;
 const a = (addr.address ?? addr) as Record<string, string | null>;
-const addressLines = [addr.name, a.line1, a.line2, a.city, a.state, a.postal_code, a.country].filter(Boolean);
+let countryName = a.country ?? '';
+try { if (a.country) countryName = new Intl.DisplayNames(['en-GB'], { type: 'region' }).of(a.country) ?? a.country; } catch {}
+const addressLines = [a.line1, a.line2, a.city, a.state, a.postal_code, countryName].filter(Boolean) as string[];
+const shipName = (addr.name as string | undefined) ?? o.customer_name ?? '';
+const labelText = [shipName, ...addressLines].filter(Boolean).join('\n');
 const date = (s: string | null) => (s ? new Date(s).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' }) : '—');
 const options = Array.from(new Set([o.status as OrderStatus, ...ADMIN_SETTABLE]));
 ---
@@ -60,11 +64,19 @@ const options = Array.from(new Set([o.status as OrderStatus, ...ADMIN_SETTABLE])
   {o.needs_review && <p class="flash err"><strong>Needs review:</strong> {o.review_reason ?? 'flagged by the payment system'}</p>}
 
   <div class="cols">
-    <section class="card">
-      <h2>Customer</h2>
-      <p>{o.customer_name ?? '—'}<br />{o.customer_email && <a href={`mailto:${o.customer_email}`}>{o.customer_email}</a>}<br />{o.customer_phone ?? ''}</p>
-      <h2>Ship to</h2>
-      <p>{addressLines.length ? addressLines.map((l) => <>{l}<br /></>) : '—'}</p>
+    <section class="card shipto">
+      <div class="spread"><h2>Send to</h2>{addressLines.length > 0 && <button type="button" class="secondary small" id="copy-addr" data-text={labelText}>Copy address</button>}</div>
+      {addressLines.length ? (
+        <address>
+          <strong>{shipName}</strong><br />
+          {addressLines.map((l) => <>{l}<br /></>)}
+        </address>
+      ) : <p class="flash err">No delivery address was saved for this order. Check the payment in Stripe.</p>}
+      <dl>
+        <dt>Phone</dt><dd>{o.customer_phone ? <a href={`tel:${o.customer_phone}`}>{o.customer_phone}</a> : '—'}</dd>
+        <dt>Email</dt><dd>{o.customer_email ? <a href={`mailto:${o.customer_email}`}>{o.customer_email}</a> : '—'}</dd>
+        <dt>Postage</dt><dd>{o.shipping_rate_name ?? '—'}</dd>
+      </dl>
     </section>
     <section class="card">
       <h2>Timeline</h2>
@@ -72,6 +84,7 @@ const options = Array.from(new Set([o.status as OrderStatus, ...ADMIN_SETTABLE])
         <dt>Created</dt><dd>{date(o.created_at)}</dd>
         <dt>Paid</dt><dd>{date(o.paid_at)}</dd>
         <dt>Shipped</dt><dd>{date(o.shipped_at)}</dd>
+        <dt>Tracking</dt><dd>{o.tracking_number ?? '—'}</dd>
       </dl>
     </section>
   </div>
@@ -119,7 +132,16 @@ const options = Array.from(new Set([o.status as OrderStatus, ...ADMIN_SETTABLE])
     <button type="submit">Save</button>
   </form>
 </AdminLayout>
+<script>
+  const btn = document.getElementById('copy-addr');
+  btn?.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(btn.dataset.text ?? '');
+    btn.textContent = 'Copied';
+    setTimeout(() => (btn.textContent = 'Copy address'), 1500);
+  });
+</script>
 <style>
+  address { font-style: normal; font-size: 1.05rem; line-height: 1.5; margin-bottom: 1rem; }
   .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.25rem; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; margin: 0; }
   dt { color: var(--muted); }

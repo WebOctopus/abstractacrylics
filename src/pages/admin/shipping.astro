@@ -74,36 +74,73 @@ if (Astro.request.method === 'POST') {
 const { data: rates, error } = await supabase.from('shipping_rates')
   .select('id, name, region, applies_to, amount_pence, additional_item_pence, packaging_pence, min_days, max_days, sort_order, active')
   .order('applies_to').order('region').order('sort_order').order('name');
+const gbp = (p: number) => new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(p / 100);
+type Rate = NonNullable<typeof rates>[number];
+const groups = (Object.keys(TYPES) as (keyof typeof TYPES)[]).map((t) => ({
+  type: t,
+  rows: (rates ?? []).filter((r) => r.applies_to === t),
+}));
+// The checkout uses the first active rate (lowest order) for each region and type.
+const inUse = new Set<string>();
+const gaps: string[] = [];
+for (const t of Object.keys(TYPES) as (keyof typeof TYPES)[]) {
+  for (const reg of Object.keys(REGIONS) as (keyof typeof REGIONS)[]) {
+    const active = (rates ?? []).filter((r) => r.active && r.applies_to === t && r.region === reg)
+      .sort((a, b) => a.sort_order - b.sort_order);
+    if (active[0]) inUse.add(active[0].id);
+    else gaps.push(`${t === 'original' ? 'Originals' : 'Prints'} can't be bought for delivery to ${REGIONS[reg]}: there is no active rate.`);
+  }
+}
+const example = (r: Rate, n: number) => r.amount_pence + r.packaging_pence + r.additional_item_pence * (n - 1);
 ---
-<AdminLayout title="Shipping" email={user.email} wide>
-  <h1>Shipping and packaging</h1>
-  <p class="muted">For each region and item type: the first item costs <strong>first item + packaging</strong>, and each extra item of that type adds <strong>each extra item</strong>. Originals and prints are charged separately, so big canvases and rolled prints can have different rates. If several active rates match the same region and type, the one with the lowest order number is used.</p>
+<AdminLayout title="Postage and packaging" email={user.email} wide>
+  <h1>Postage and packaging</h1>
+  <div class="card how">
+    <p><strong>How customers are charged.</strong> Originals and prints are charged separately. For each, the customer pays
+    <strong>postage for the first item + packaging</strong>, then <strong>each extra item</strong> for every additional one.
+    A basket with an original and two prints going to the UK pays the UK originals rate for 1 item plus the UK prints rate for 2 items.</p>
+    <p class="muted">You need one active rate for each region (UK, Europe, rest of world) and type. If a region and type have more than one active rate, the one with the lowest order number is used and marked <span class="pill available">In use</span>. Untick Active to pause a rate without deleting it.</p>
+  </div>
   {errors.length > 0 && <div class="flash err" role="alert">{errors.map((e) => <div>{e}</div>)}</div>}
   {error && <p class="flash err">Could not load rates: {error.message}</p>}
+  {rates && gaps.length > 0 && <div class="flash err">{gaps.map((g) => <div>{g}</div>)}</div>}
 
   {rates && rates.length > 0 && (
-    <form method="post" class="card">
+    <form method="post">
       <input type="hidden" name="_action" value="save" />
-      <table>
-        <thead><tr><th>Name</th><th>Region</th><th>For</th><th>First item £</th><th>Each extra £</th><th>Packaging £</th><th>Delivery days</th><th>Order</th><th>Active</th><th></th></tr></thead>
-        <tbody>
-          {rates.map((r) => (
-            <tr>
-              <td><input type="hidden" name="id" value={r.id} /><input type="text" name={`${r.id}_name`} value={r.name} required /></td>
-              <td><select name={`${r.id}_region`}>{Object.entries(REGIONS).map(([v, l]) => <option value={v} selected={r.region === v}>{l}</option>)}</select></td>
-              <td><select name={`${r.id}_item_type`}>{Object.entries(TYPES).map(([v, l]) => <option value={v} selected={r.applies_to === v}>{l}</option>)}</select></td>
-              <td><input type="text" inputmode="decimal" name={`${r.id}_base`} value={penceToPounds(r.amount_pence)} /></td>
-              <td><input type="text" inputmode="decimal" name={`${r.id}_additional`} value={penceToPounds(r.additional_item_pence)} /></td>
-              <td><input type="text" inputmode="decimal" name={`${r.id}_packaging`} value={penceToPounds(r.packaging_pence)} /></td>
-              <td class="days"><input type="number" min="0" name={`${r.id}_min_days`} value={r.min_days ?? ''} aria-label="Min days" />–<input type="number" min="0" name={`${r.id}_max_days`} value={r.max_days ?? ''} aria-label="Max days" /></td>
-              <td><input type="number" name={`${r.id}_order`} value={r.sort_order} style="width: 4.5rem" aria-label="Order" /></td>
-              <td><input type="checkbox" name={`${r.id}_active`} checked={r.active} aria-label="Active" /></td>
-              <td><button class="danger small" type="submit" form={`del-${r.id}`}>Delete</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p><button type="submit">Save changes</button></p>
+      {groups.map((g) => (
+        <section class="card">
+          <h2>{g.type === 'original' ? 'Original paintings' : 'Prints'}</h2>
+          {g.rows.length === 0 ? <p class="muted">No rates yet. Add one below.</p> : (
+            <table>
+              <thead><tr>
+                <th>Name shown at checkout</th><th>Region</th><th>Postage, first item £</th><th>Each extra item £</th><th>Packaging £</th><th>Delivery days</th><th>Customer pays</th><th>Order</th><th>Active</th><th></th>
+              </tr></thead>
+              <tbody>
+                {g.rows.map((r) => (
+                  <tr class={r.active ? '' : 'off'}>
+                    <td>
+                      <input type="hidden" name="id" value={r.id} />
+                      <input type="hidden" name={`${r.id}_item_type`} value={r.applies_to} />
+                      <input type="text" name={`${r.id}_name`} value={r.name} required />
+                    </td>
+                    <td><select name={`${r.id}_region`}>{Object.entries(REGIONS).map(([v, l]) => <option value={v} selected={r.region === v}>{l}</option>)}</select></td>
+                    <td><input class="money" type="text" inputmode="decimal" name={`${r.id}_base`} value={penceToPounds(r.amount_pence)} /></td>
+                    <td><input class="money" type="text" inputmode="decimal" name={`${r.id}_additional`} value={penceToPounds(r.additional_item_pence)} /></td>
+                    <td><input class="money" type="text" inputmode="decimal" name={`${r.id}_packaging`} value={penceToPounds(r.packaging_pence)} /></td>
+                    <td class="days"><input type="number" min="0" name={`${r.id}_min_days`} value={r.min_days ?? ''} aria-label="Min days" />–<input type="number" min="0" name={`${r.id}_max_days`} value={r.max_days ?? ''} aria-label="Max days" /></td>
+                    <td class="pays">1 item: <strong>{gbp(example(r, 1))}</strong><br />2 items: {gbp(example(r, 2))}</td>
+                    <td><input type="number" name={`${r.id}_order`} value={r.sort_order} class="order" aria-label="Order" /></td>
+                    <td><input type="checkbox" name={`${r.id}_active`} checked={r.active} aria-label="Active" />{inUse.has(r.id) && <div><span class="pill available">In use</span></div>}</td>
+                    <td><button class="danger small" type="submit" form={`del-${r.id}`}>Delete</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      ))}
+      <p class="savebar"><button type="submit">Save all changes</button> <span class="muted">“Customer pays” updates after saving.</span></p>
     </form>
   )}
   {rates?.map((r) => (
@@ -112,22 +149,22 @@ const { data: rates, error } = await supabase.from('shipping_rates')
     </form>
   ))}
 
-  <form method="post" class="card">
+  <form method="post" class="card" id="add">
     <input type="hidden" name="_action" value="add" />
-    <h2>Add a rate</h2>
+    <h2>Add a postage option</h2>
     <div class="grid">
-      <div class="field"><label for="new_name">Name</label><input id="new_name" type="text" name="new_name" placeholder="e.g. UK tracked courier" required /></div>
-      <div class="field"><label for="new_region">Region</label><select id="new_region" name="new_region">{Object.entries(REGIONS).map(([v, l]) => <option value={v}>{l}</option>)}</select></div>
+      <div class="field"><label for="new_name">Name shown at checkout</label><input id="new_name" type="text" name="new_name" placeholder="e.g. UK tracked courier" required /></div>
       <div class="field"><label for="new_item_type">For</label><select id="new_item_type" name="new_item_type">{Object.entries(TYPES).map(([v, l]) => <option value={v}>{l}</option>)}</select></div>
-      <div class="field"><label for="new_base">First item £</label><input id="new_base" type="text" inputmode="decimal" name="new_base" placeholder="12.00" /></div>
-      <div class="field"><label for="new_additional">Each extra £</label><input id="new_additional" type="text" inputmode="decimal" name="new_additional" placeholder="3.00" /></div>
+      <div class="field"><label for="new_region">Region</label><select id="new_region" name="new_region">{Object.entries(REGIONS).map(([v, l]) => <option value={v}>{l}</option>)}</select></div>
+      <div class="field"><label for="new_base">Postage, first item £</label><input id="new_base" type="text" inputmode="decimal" name="new_base" placeholder="12.00" /></div>
+      <div class="field"><label for="new_additional">Each extra item £</label><input id="new_additional" type="text" inputmode="decimal" name="new_additional" placeholder="3.00" /></div>
       <div class="field"><label for="new_packaging">Packaging £</label><input id="new_packaging" type="text" inputmode="decimal" name="new_packaging" placeholder="5.00" /></div>
       <div class="field"><label for="new_min_days">Delivery days (min)</label><input id="new_min_days" type="number" min="0" name="new_min_days" placeholder="2" /></div>
       <div class="field"><label for="new_max_days">Delivery days (max)</label><input id="new_max_days" type="number" min="0" name="new_max_days" placeholder="4" /></div>
-      <div class="field"><label for="new_order">Order</label><input id="new_order" type="number" name="new_order" value="0" /></div>
+      <div class="field"><label for="new_order">Order <span class="hint">(lower is used first)</span></label><input id="new_order" type="number" name="new_order" value="0" /></div>
     </div>
     <label class="check"><input type="checkbox" name="new_active" checked /> Active</label>
-    <p><button type="submit">Add rate</button></p>
+    <p><button type="submit">Add option</button></p>
   </form>
 </AdminLayout>
 <script>
@@ -136,6 +173,12 @@ const { data: rates, error } = await supabase.from('shipping_rates')
   }
 </script>
 <style>
+  .how p { margin: 0 0 0.5rem; }
   .days { white-space: nowrap; }
   .days input { width: 3.5rem; display: inline-block; }
+  input.money { width: 6rem; }
+  input.order { width: 4rem; }
+  .pays { font-size: 0.85rem; white-space: nowrap; }
+  tr.off td { opacity: 0.55; }
+  .savebar { position: sticky; bottom: 0; background: var(--bg); padding: 0.75rem 0; margin: 0; }
 </style>
