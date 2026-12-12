@@ -143,7 +143,7 @@ export async function markPaid(sessionId: string): Promise<void> {
     },
     items: order.order_items.map((i) => ({
       title: i.title,
-      variant: i.kind === 'original' ? 'Original' : `Print ${i.variant_label ?? ''}`.trim(),
+      variant: i.kind === 'original' ? 'Original' : i.variant_label ?? 'Print', // label already reads 'Print, A4 ...'
       quantity: i.quantity,
       unitPrice: i.unit_price_pence,
     })),
