@@ -1,0 +1,148 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { createPublicClient, isSupabaseConfigured } from '../../lib/supabase';
+import { getArtworkBySlug, isOriginalAvailable, type Artwork } from '../../lib/catalogue';
+import { formatPence, formatSize } from '../../lib/format';
+
+const { slug } = Astro.params;
+let artwork: Artwork | null = null;
+if (isSupabaseConfigured() && slug) {
+  try {
+    artwork = await getArtworkBySlug(createPublicClient(), slug);
+  } catch (e) {
+    console.error('Product: could not load artwork', e);
+  }
+}
+if (!artwork) {
+  return Astro.rewrite('/404');
+}
+const a = artwork;
+const originalAvailable = isOriginalAvailable(a);
+const hasOriginalPrice = a.original_price_pence != null;
+const size = formatSize(a.width_cm, a.height_cm, a.depth_cm);
+const main = a.images[0];
+Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+---
+<Layout title={a.title} description={a.description?.slice(0, 155) ?? `${a.title}, an original abstract acrylic painting.`} image={main?.url}>
+  <section class="section">
+    <div class="container product">
+      <div class="gallery">
+        {main?.url
+          ? <img class="main" src={main.url} alt={main.alt ?? a.title} data-main-image />
+          : <div class="main placeholder" aria-hidden="true"></div>}
+        {a.images.length > 1 && (
+          <div class="thumbs">
+            {a.images.map((img) => img.url && (
+              <button type="button" data-thumb={img.url} data-alt={img.alt ?? a.title}>
+                <img src={img.url} alt="" loading="lazy" />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div class="details">
+        <a class="back" href="/shop">← Back to the shop</a>
+        <h1>{a.title}</h1>
+        <p class="muted">{[a.medium, size, a.year].filter(Boolean).join(' · ')}</p>
+        {a.description && <div class="description">{a.description.split(/\n{2,}/).map((p) => <p>{p}</p>)}</div>}
+
+        <div class="buy" data-artwork-id={a.id}>
+          {hasOriginalPrice && (
+            <div class="option">
+              <div>
+                <h2>The original</h2>
+                <p class="muted">One-of-a-kind, signed by the artist. {size && `${size}.`}</p>
+              </div>
+              {originalAvailable ? (
+                <>
+                  <p class="price">{formatPence(a.original_price_pence)}</p>
+                  <button class="btn" type="button" data-add-original>Add original to basket</button>
+                </>
+              ) : (
+                <p class="badge sold">{a.original_status === 'sold' ? 'Sold' : a.original_status === 'reserved' ? 'Reserved' : 'Not for sale'}</p>
+              )}
+            </div>
+          )}
+
+          {a.prints.length > 0 && (
+            <div class="option">
+              <div>
+                <h2>Fine-art print</h2>
+                <p class="muted">Giclée print on archival paper. Unframed.</p>
+              </div>
+              <label for="print-size">Size</label>
+              <select id="print-size" data-print-size>
+                {a.prints.map((p) => <option value={p.variantId} data-price={formatPence(p.pricePence)}>{p.label} · {formatPence(p.pricePence)}</option>)}
+              </select>
+              <label for="print-qty">Quantity</label>
+              <input id="print-qty" type="number" min="1" max="20" value="1" data-print-qty />
+              <button class="btn" type="button" data-add-print>Add print to basket</button>
+            </div>
+          )}
+
+          {!hasOriginalPrice && a.prints.length === 0 && (
+            <p class="notice">This piece isn't for sale online. <a href={`/contact?artwork=${encodeURIComponent(a.title)}`}>Ask about it</a>.</p>
+          )}
+          <p class="added" role="status" aria-live="polite" data-added></p>
+        </div>
+
+        <p class="ask"><a href={`/contact?artwork=${encodeURIComponent(a.title)}`}>Questions about this piece? Get in touch.</a></p>
+      </div>
+    </div>
+  </section>
+</Layout>
+
+<script>
+  import { addToBasket } from '../../lib/basket';
+
+  const buy = document.querySelector<HTMLElement>('[data-artwork-id]');
+  const artworkId = buy?.dataset.artworkId ?? '';
+  const status = document.querySelector<HTMLElement>('[data-added]');
+  const done = (msg: string) => {
+    if (status) status.innerHTML = `${msg} <a href="/basket">View basket →</a>`;
+  };
+
+  document.querySelector('[data-add-original]')?.addEventListener('click', () => {
+    addToBasket({ artworkId, kind: 'original', quantity: 1 });
+    done('The original is in your basket.');
+  });
+
+  document.querySelector('[data-add-print]')?.addEventListener('click', () => {
+    const size = document.querySelector<HTMLSelectElement>('[data-print-size]');
+    const qty = document.querySelector<HTMLInputElement>('[data-print-qty]');
+    const quantity = Math.max(1, Math.min(20, parseInt(qty?.value ?? '1', 10) || 1));
+    if (!size?.value) return;
+    addToBasket({ artworkId, kind: 'print', printVariantId: size.value, quantity });
+    done('Print added to your basket.');
+  });
+
+  const mainImg = document.querySelector<HTMLImageElement>('[data-main-image]');
+  document.querySelectorAll<HTMLButtonElement>('[data-thumb]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (!mainImg) return;
+      mainImg.src = b.dataset.thumb ?? mainImg.src;
+      mainImg.alt = b.dataset.alt ?? mainImg.alt;
+    }),
+  );
+</script>
+
+<style>
+  .product { display: grid; gap: 3rem; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: start; }
+  @media (max-width: 860px) { .product { grid-template-columns: 1fr; } }
+  .main { width: 100%; background: var(--white); border: 1px solid var(--line); }
+  .placeholder { aspect-ratio: 4 / 5; background: linear-gradient(135deg, #f2c14e 0 30%, #d6452b 30% 55%, #1f3a5f 55% 100%); opacity: 0.25; }
+  .thumbs { display: flex; gap: 0.6rem; margin-top: 0.8rem; flex-wrap: wrap; }
+  .thumbs button { padding: 0; border: 1px solid var(--line); background: none; cursor: pointer; width: 80px; height: 80px; }
+  .thumbs img { width: 100%; height: 100%; object-fit: cover; }
+  .back { text-decoration: none; font-size: 0.9rem; color: var(--muted); }
+  .details h1 { margin-top: 0.75rem; }
+  .description { margin: 1.5rem 0; }
+  .buy { display: grid; gap: 1.25rem; margin-top: 2rem; }
+  .option { display: grid; gap: 0.7rem; padding: 1.5rem; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
+  .option h2 { font-size: 1.35rem; margin: 0; }
+  .option p { margin: 0; }
+  .price { font-size: 1.5rem; font-weight: 600; }
+  .added { min-height: 1.5rem; margin: 0; }
+  .ask { margin-top: 2rem; }
+</style>
