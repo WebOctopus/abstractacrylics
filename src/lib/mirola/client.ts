@@ -113,10 +113,17 @@ export async function pushToMirola(payload: MirolaPayload): Promise<{ ok: boolea
 
   try {
     const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload) });
+    const text = await res.text().catch(() => '');
+    const host = (() => { try { return new URL(url).host; } catch { return 'invalid-url'; } })();
     if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      return { ok: false, error: `Mirola responded ${res.status}: ${text.slice(0, 200)}` };
+      return { ok: false, error: `Mirola (${host}) responded ${res.status}: ${text.slice(0, 200)}` };
     }
+    const type = res.headers.get('content-type') ?? '';
+    if (type.includes('text/html')) {
+      // A web page answered, not Mirola's webhook endpoint: the URL is probably wrong.
+      return { ok: false, error: `MIROLA_WEBHOOK_URL (${host}) returned an HTML page, not a webhook response. Check the URL.` };
+    }
+    console.log(`[mirola] pushed ${payload.event} to ${host}: ${res.status} ${text.slice(0, 200)}`);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
