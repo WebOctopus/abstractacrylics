@@ -1,0 +1,119 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { requireAdmin } from '../../lib/admin/auth';
+import { dbMessage } from '../../lib/admin/artworks';
+import { str, optNum, optInt, poundsToPence, penceToPounds, withMsg } from '../../lib/admin/form';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+const here = '/admin/print-sizes';
+let errors: string[] = [];
+
+function readSize(fd: FormData, p: string) {
+  const label = str(fd, `${p}name`);
+  const price = poundsToPence(str(fd, `${p}price`));
+  const errs: string[] = [];
+  if (!label) errs.push('Each size needs a name.');
+  if (price === null || Number.isNaN(price)) errs.push(`Default price for "${label || 'new size'}" must be a number like 35.00.`);
+  return {
+    errs,
+    row: {
+      label,
+      width_cm: optNum(fd, `${p}width`),
+      height_cm: optNum(fd, `${p}height`),
+      default_price_pence: Number.isNaN(price) ? 0 : (price ?? 0),
+      active: fd.get(`${p}active`) === 'on',
+      sort_order: optInt(fd, `${p}order`) ?? 0,
+    },
+  };
+}
+
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  const action = str(fd, '_action');
+  if (action === 'add') {
+    const { errs, row } = readSize(fd, 'new_');
+    errors = errs;
+    if (!errors.length) {
+      const { error } = await supabase.from('print_sizes').insert(row);
+      if (error) errors = [error.code === '23505' ? 'A size with that name already exists.' : dbMessage(error)];
+      else return Astro.redirect(withMsg(here, 'saved', `Added ${row.label}.`), 303);
+    }
+  }
+  if (action === 'save') {
+    const ids = fd.getAll('id').map(String).filter((s) => /^[0-9a-f-]{36}$/i.test(s));
+    for (const id of ids) {
+      const { errs, row } = readSize(fd, `${id}_`);
+      if (errs.length) { errors.push(...errs); continue; }
+      const { error } = await supabase.from('print_sizes').update(row).eq('id', id);
+      if (error) errors.push(dbMessage(error));
+    }
+    if (!errors.length) return Astro.redirect(withMsg(here, 'saved', 'Print sizes saved.'), 303);
+  }
+  if (action === 'delete') {
+    const id = str(fd, 'id');
+    const { error } = await supabase.from('print_sizes').delete().eq('id', id);
+    if (error) errors = [error.code === '23503' ? 'This size has been ordered before, so it can\'t be deleted. Untick "Active" to hide it instead.' : dbMessage(error)];
+    else return Astro.redirect(withMsg(here, 'saved', 'Size deleted.'), 303);
+  }
+}
+
+const { data: sizes, error } = await supabase.from('print_sizes')
+  .select('id, label, width_cm, height_cm, default_price_pence, active, sort_order')
+  .order('sort_order').order('label');
+---
+<AdminLayout title="Print sizes" email={user.email} wide>
+  <h1>Print sizes</h1>
+  <p class="muted">These are the sizes offered for prints, with a default price. You can override the price per artwork on each artwork's page. Untick “Active” to stop offering a size everywhere.</p>
+  {errors.length > 0 && <div class="flash err" role="alert">{errors.map((e) => <div>{e}</div>)}</div>}
+  {error && <p class="flash err">Could not load sizes: {error.message}</p>}
+
+  {sizes && sizes.length > 0 && (
+    <form method="post" class="card">
+      <input type="hidden" name="_action" value="save" />
+      <table>
+        <thead><tr><th>Name</th><th>Width cm</th><th>Height cm</th><th>Default price £</th><th>Order</th><th>Active</th><th></th></tr></thead>
+        <tbody>
+          {sizes.map((s) => (
+            <tr>
+              <td><input type="hidden" name="id" value={s.id} /><input type="text" name={`${s.id}_name`} value={s.label} required /></td>
+              <td><input type="number" step="0.1" min="0" name={`${s.id}_width`} value={s.width_cm ?? ''} /></td>
+              <td><input type="number" step="0.1" min="0" name={`${s.id}_height`} value={s.height_cm ?? ''} /></td>
+              <td><input type="text" inputmode="decimal" name={`${s.id}_price`} value={penceToPounds(s.default_price_pence)} required /></td>
+              <td><input type="number" name={`${s.id}_order`} value={s.sort_order} style="width: 5rem" /></td>
+              <td><input type="checkbox" name={`${s.id}_active`} checked={s.active} aria-label="Active" /></td>
+              <td><button class="danger small" type="submit" form={`del-${s.id}`}>Delete</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p><button type="submit">Save changes</button></p>
+    </form>
+  )}
+  {sizes?.map((s) => (
+    <form id={`del-${s.id}`} method="post" style="display:none" data-confirm={`Delete ${s.label}?`}>
+      <input type="hidden" name="_action" value="delete" /><input type="hidden" name="id" value={s.id} />
+    </form>
+  ))}
+
+  <form method="post" class="card">
+    <input type="hidden" name="_action" value="add" />
+    <h2>Add a size</h2>
+    <div class="grid">
+      <div class="field"><label for="new_name">Name</label><input id="new_name" type="text" name="new_name" placeholder="e.g. A3" required /></div>
+      <div class="field"><label for="new_width">Width cm</label><input id="new_width" type="number" step="0.1" min="0" name="new_width" placeholder="29.7" /></div>
+      <div class="field"><label for="new_height">Height cm</label><input id="new_height" type="number" step="0.1" min="0" name="new_height" placeholder="42" /></div>
+      <div class="field"><label for="new_price">Default price £</label><input id="new_price" type="text" inputmode="decimal" name="new_price" placeholder="45.00" required /></div>
+      <div class="field"><label for="new_order">Order</label><input id="new_order" type="number" name="new_order" value={(sizes?.length ?? 0) * 10} /></div>
+    </div>
+    <label class="check"><input type="checkbox" name="new_active" checked /> Active</label>
+    <p><button type="submit">Add size</button></p>
+  </form>
+</AdminLayout>
+<script>
+  for (const f of document.querySelectorAll<HTMLFormElement>('form[data-confirm]')) {
+    f.addEventListener('submit', (e) => { if (!confirm(f.dataset.confirm!)) e.preventDefault(); });
+  }
+</script>

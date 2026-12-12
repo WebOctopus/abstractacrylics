@@ -30,4 +30,4 @@ Payment methods are not hard-coded: turn them on or off in the Stripe Dashboard 
 
 - **VAT**: `automatic_tax` is off. If the business becomes VAT-registered, enable Stripe Tax and add the UK registration first, otherwise Stripe collects nothing.
 - Partial refunds are left for manual handling.
-- `src/lib/notify.ts` on this branch is a stand-in for the email thread's version (Resend + Mirola); take theirs on merge.
+- Emails and Mirola run through `handleOrderPaid` in `src/lib/notify.ts`, which needs its own env vars (see `.env.example`).

@@ -1,0 +1,79 @@
+---
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import { requireAdmin } from '../../../lib/admin/auth';
+import { formatGBP } from '../../../lib/admin/form';
+import { imageUrl } from '../../../lib/supabase';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+
+const status = Astro.url.searchParams.get('status');
+const original = Astro.url.searchParams.get('original');
+const q = (Astro.url.searchParams.get('q') ?? '').trim();
+
+let query = supabase
+  .from('artworks')
+  .select('id, slug, title, year, original_price_pence, original_status, prints_enabled, status, featured, sort_order, artwork_images(storage_path, sort_order)')
+  .order('sort_order', { ascending: true })
+  .order('created_at', { ascending: false });
+if (status === 'draft' || status === 'published') query = query.eq('status', status);
+if (original && ['available', 'reserved', 'sold', 'not_for_sale'].includes(original)) query = query.eq('original_status', original);
+if (q) query = query.ilike('title', `%${q.replace(/[%_]/g, '')}%`);
+const { data: artworks, error } = await query;
+
+const firstImage = (imgs: { storage_path: string; sort_order: number }[] | null) =>
+  imgs && imgs.length ? [...imgs].sort((a, b) => a.sort_order - b.sort_order)[0].storage_path : null;
+const label: Record<string, string> = { available: 'For sale', reserved: 'Reserved', sold: 'Sold', not_for_sale: 'Not for sale' };
+---
+<AdminLayout title="Artworks" email={user.email} wide>
+  <div class="spread">
+    <h1>Artworks</h1>
+    <a class="btn" href="/admin/artworks/new">+ Add artwork</a>
+  </div>
+  <form class="row filters" method="get">
+    <input type="text" name="q" placeholder="Search titles" value={q} />
+    <select name="status">
+      <option value="">Any status</option>
+      <option value="published" selected={status === 'published'}>Published</option>
+      <option value="draft" selected={status === 'draft'}>Draft</option>
+    </select>
+    <select name="original">
+      <option value="">Any original</option>
+      <option value="available" selected={original === 'available'}>For sale</option>
+      <option value="reserved" selected={original === 'reserved'}>Reserved (in checkout)</option>
+      <option value="sold" selected={original === 'sold'}>Sold</option>
+      <option value="not_for_sale" selected={original === 'not_for_sale'}>Not for sale</option>
+    </select>
+    <button class="secondary" type="submit">Filter</button>
+  </form>
+  {error && <p class="flash err">Could not load artworks: {error.message}</p>}
+  {artworks && artworks.length === 0 && <div class="card muted">No artworks yet. <a href="/admin/artworks/new">Add your first one.</a></div>}
+  {artworks && artworks.length > 0 && (
+    <table>
+      <thead><tr><th></th><th>Title</th><th>Status</th><th>Original</th><th>Prints</th><th>Order</th></tr></thead>
+      <tbody>
+        {artworks.map((a) => {
+          const img = firstImage(a.artwork_images as any);
+          return (
+            <tr>
+              <td>{img ? <img class="thumb" src={imageUrl(img) ?? ''} alt="" loading="lazy" /> : <span class="thumb" />}</td>
+              <td><a href={`/admin/artworks/${a.id}`}><strong>{a.title}</strong></a>{a.featured && <span class="pill"> ★ Featured</span>}<div class="muted small">{a.year ?? ''}</div></td>
+              <td><span class={`pill ${a.status}`}>{a.status === 'published' ? 'Published' : 'Draft'}</span></td>
+              <td><span class={`pill ${a.original_status}`}>{label[a.original_status] ?? a.original_status}</span> <span class="muted">{a.original_status === 'available' ? formatGBP(a.original_price_pence) : ''}</span></td>
+              <td>{a.prints_enabled ? 'Yes' : 'No'}</td>
+              <td class="muted">{a.sort_order}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  )}
+</AdminLayout>
+<style>
+  .filters { margin-bottom: 1rem; }
+  .filters input { max-width: 260px; }
+  .filters select { width: auto; }
+  .small { font-size: 0.8rem; }
+</style>

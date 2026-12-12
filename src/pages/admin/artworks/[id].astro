@@ -1,0 +1,283 @@
+---
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import ArtworkFields from '../../../components/admin/ArtworkFields.astro';
+import { requireAdmin } from '../../../lib/admin/auth';
+import { parseArtwork, dbMessage } from '../../../lib/admin/artworks';
+import { str, optInt, poundsToPence, penceToPounds, formatGBP, withMsg } from '../../../lib/admin/form';
+import { IMAGE_BUCKET, imageUrl, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../../lib/supabase';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+
+const id = Astro.params.id ?? '';
+if (!/^[0-9a-f-]{36}$/i.test(id)) return Astro.redirect('/admin/artworks', 303);
+const here = `/admin/artworks/${id}`;
+const folder = `artworks/${id}/`;
+
+let errors: string[] = [];
+let draft: Record<string, any> | null = null;
+
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  const action = str(fd, '_action');
+
+  if (action === 'save_details') {
+    const { values, errors: errs } = parseArtwork(fd);
+    errors = errs;
+    draft = values;
+    if (!errors.length) {
+      const { data: cur } = await supabase.from('artworks').select('published_at').eq('id', id).maybeSingle();
+      const patch = { ...values, ...(values.status === 'published' && !cur?.published_at ? { published_at: new Date().toISOString() } : {}) };
+      const { error } = await supabase.from('artworks').update(patch).eq('id', id);
+      if (error) errors = [dbMessage(error)];
+      else return Astro.redirect(withMsg(here, 'saved', 'Details saved.'), 303);
+    }
+  }
+
+  if (action === 'save_prints') {
+    const sizeIds = fd.getAll('size_id').map(String).filter((s) => /^[0-9a-f-]{36}$/i.test(s));
+    const rows = [];
+    for (const sid of sizeIds) {
+      const raw = str(fd, `price_${sid}`);
+      const price = poundsToPence(raw);
+      if (Number.isNaN(price)) { errors.push(`"${raw}" is not a valid price.`); continue; }
+      rows.push({ artwork_id: id, print_size_id: sid, price_pence: price, active: fd.get(`on_${sid}`) === 'on' });
+    }
+    if (!errors.length && rows.length) {
+      const { error } = await supabase.from('print_variants').upsert(rows, { onConflict: 'artwork_id,print_size_id' });
+      if (error) errors = [dbMessage(error)];
+      else return Astro.redirect(withMsg(here, 'saved', 'Print options saved.') + '#prints', 303);
+    }
+  }
+
+  if (action === 'add_images') {
+    const paths = fd.getAll('storage_path').map(String)
+      .filter((p) => p.startsWith(folder) && !p.includes('..') && p.length < 300);
+    if (paths.length) {
+      const { data: last } = await supabase.from('artwork_images').select('sort_order')
+        .eq('artwork_id', id).order('sort_order', { ascending: false }).limit(1);
+      let next = (last?.[0]?.sort_order ?? -1) + 1;
+      const title = str(fd, 'title');
+      const rows = paths.map((p) => ({ artwork_id: id, storage_path: p, alt: title || null, sort_order: next++ }));
+      const { error } = await supabase.from('artwork_images').insert(rows);
+      if (error) errors = [dbMessage(error)];
+      else return Astro.redirect(withMsg(here, 'saved', `${rows.length} photo${rows.length > 1 ? 's' : ''} added.`) + '#photos', 303);
+    }
+  }
+
+  if (action === 'save_images') {
+    const ids = fd.getAll('image_id').map(String).filter((s) => /^[0-9a-f-]{36}$/i.test(s));
+    for (const iid of ids) {
+      const { error } = await supabase.from('artwork_images')
+        .update({ alt: str(fd, `alt_${iid}`) || null, sort_order: optInt(fd, `order_${iid}`) ?? 0 })
+        .eq('id', iid).eq('artwork_id', id);
+      if (error) { errors.push(dbMessage(error)); break; }
+    }
+    if (!errors.length) return Astro.redirect(withMsg(here, 'saved', 'Photos updated.') + '#photos', 303);
+  }
+
+  if (action === 'delete_image') {
+    const iid = str(fd, 'image_id');
+    const { data: img } = await supabase.from('artwork_images').select('id, storage_path')
+      .eq('id', iid).eq('artwork_id', id).maybeSingle();
+    if (img) {
+      const { error } = await supabase.from('artwork_images').delete().eq('id', img.id);
+      if (error) errors = [dbMessage(error)];
+      else {
+        await supabase.storage.from(IMAGE_BUCKET).remove([img.storage_path]);
+        return Astro.redirect(withMsg(here, 'saved', 'Photo removed.') + '#photos', 303);
+      }
+    }
+  }
+
+  if (action === 'delete_artwork') {
+    if (str(fd, 'confirm') !== 'DELETE') {
+      errors = ['Type DELETE to confirm deleting this artwork.'];
+    } else {
+      const { data: imgs } = await supabase.from('artwork_images').select('storage_path').eq('artwork_id', id);
+      const { error } = await supabase.from('artworks').delete().eq('id', id);
+      if (error) errors = [dbMessage(error)];
+      else {
+        if (imgs?.length) await supabase.storage.from(IMAGE_BUCKET).remove(imgs.map((i) => i.storage_path));
+        return Astro.redirect(withMsg('/admin/artworks', 'saved', 'Artwork deleted.'), 303);
+      }
+    }
+  }
+}
+
+const [{ data: artwork }, { data: images }, { data: sizes }, { data: prices }] = await Promise.all([
+  supabase.from('artworks').select('*').eq('id', id).maybeSingle(),
+  supabase.from('artwork_images').select('id, storage_path, alt, sort_order').eq('artwork_id', id).order('sort_order'),
+  supabase.from('print_sizes').select('id, label, width_cm, height_cm, default_price_pence, active').order('sort_order'),
+  supabase.from('print_variants').select('print_size_id, price_pence, active').eq('artwork_id', id),
+]);
+if (!artwork) return Astro.redirect(withMsg('/admin/artworks', 'error', 'Artwork not found.'), 303);
+
+const priceBySize = new Map((prices ?? []).map((p) => [p.print_size_id, p]));
+// Show active sizes, plus any inactive size this artwork already has a row for.
+const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
+---
+<AdminLayout title={artwork.title} email={user.email}>
+  <p><a href="/admin/artworks">← All artworks</a></p>
+  <div class="spread">
+    <h1>{artwork.title}</h1>
+    <span class={`pill ${artwork.status}`}>{artwork.status === 'published' ? 'Published' : 'Draft'}</span>
+  </div>
+  {errors.length > 0 && <div class="flash err" role="alert">{errors.map((e) => <div>{e}</div>)}</div>}
+
+  <section class="card" id="photos">
+    <h2>Photos</h2>
+    {images && images.length > 0 ? (
+      <form method="post">
+        <input type="hidden" name="_action" value="save_images" />
+        <div class="photos">
+          {images.map((img, i) => (
+            <div class="photo">
+              <img src={imageUrl(img.storage_path) ?? ''} alt={img.alt ?? ''} loading="lazy" />
+              {i === 0 && <span class="pill main">Main photo</span>}
+              <input type="hidden" name="image_id" value={img.id} />
+              <label>Description (alt text)<input type="text" name={`alt_${img.id}`} value={img.alt ?? ''} /></label>
+              <label>Order<input type="number" name={`order_${img.id}`} value={img.sort_order} /></label>
+              <button class="danger small" type="submit" form={`del-${img.id}`}>Remove</button>
+            </div>
+          ))}
+        </div>
+        <button class="secondary" type="submit">Save photo details</button>
+      </form>
+    ) : <p class="muted">No photos yet. The first photo is used as the main image in the shop.</p>}
+    {images?.map((img) => (
+      <form id={`del-${img.id}`} method="post" class="hidden" data-confirm="Remove this photo?">
+        <input type="hidden" name="_action" value="delete_image" />
+        <input type="hidden" name="image_id" value={img.id} />
+      </form>
+    ))}
+
+    <div class="upload" data-url={SUPABASE_URL} data-key={SUPABASE_PUBLISHABLE_KEY} data-bucket={IMAGE_BUCKET} data-folder={folder}>
+      <label for="files">Add photos <span class="hint">(JPG, PNG or WebP; large photos are resized to 2400px before upload)</span></label>
+      <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple />
+      <p class="status muted" aria-live="polite"></p>
+      <form method="post" class="hidden" id="add-images">
+        <input type="hidden" name="_action" value="add_images" />
+        <input type="hidden" name="title" value={artwork.title} />
+      </form>
+    </div>
+  </section>
+
+  <form method="post" class="card">
+    <h2>Details and original</h2>
+    <input type="hidden" name="_action" value="save_details" />
+    <ArtworkFields a={draft ?? artwork} />
+    <p><button type="submit">Save details</button></p>
+  </form>
+
+  <form method="post" class="card" id="prints">
+    <input type="hidden" name="_action" value="save_prints" />
+    <h2>Print sizes and prices</h2>
+    {!artwork.prints_enabled && <p class="flash err">Prints are switched off for this artwork (see “Sell prints” above), so these won't show in the shop.</p>}
+    {sizeRows.length === 0 ? (
+      <p class="muted">No print sizes set up yet. <a href="/admin/print-sizes">Add print sizes</a> first.</p>
+    ) : (
+      <>
+        <p class="muted">Tick the sizes to offer. Leave the price blank to use the size's default price.</p>
+        <table>
+          <thead><tr><th>Offer</th><th>Size</th><th>Default</th><th>Price for this artwork (£)</th></tr></thead>
+          <tbody>
+            {sizeRows.map((s) => {
+              const p = priceBySize.get(s.id);
+              const on = p ? p.active : true;
+              return (
+                <tr>
+                  <td><input type="hidden" name="size_id" value={s.id} /><input type="checkbox" name={`on_${s.id}`} checked={on} aria-label={`Offer ${s.label}`} /></td>
+                  <td>{s.label} <span class="muted">{s.width_cm && s.height_cm ? `${s.width_cm} × ${s.height_cm} cm` : ''}</span>{!s.active && <span class="pill"> size inactive</span>}</td>
+                  <td class="muted">{formatGBP(s.default_price_pence)}</td>
+                  <td><input type="text" inputmode="decimal" name={`price_${s.id}`} value={penceToPounds(p?.price_pence)} placeholder={penceToPounds(s.default_price_pence)} /></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <p><button type="submit">Save print options</button></p>
+      </>
+    )}
+  </form>
+
+  <form method="post" class="card danger-zone">
+    <input type="hidden" name="_action" value="delete_artwork" />
+    <h2>Delete artwork</h2>
+    <p class="muted">Deletes the artwork, its photos and print options. Past orders keep their own copy of what was bought. If it has sold, consider marking the original as Sold instead.</p>
+    <div class="row">
+      <input type="text" name="confirm" placeholder="Type DELETE" style="max-width: 200px" autocomplete="off" />
+      <button class="danger" type="submit">Delete permanently</button>
+    </div>
+  </form>
+</AdminLayout>
+
+<script>
+  import { createBrowserClient } from '@supabase/ssr';
+
+  for (const form of document.querySelectorAll<HTMLFormElement>('form[data-confirm]')) {
+    form.addEventListener('submit', (e) => { if (!confirm(form.dataset.confirm!)) e.preventDefault(); });
+  }
+
+  const box = document.querySelector<HTMLElement>('.upload');
+  if (box) {
+    const { url, key, bucket, folder } = box.dataset as Record<string, string>;
+    const input = box.querySelector<HTMLInputElement>('input[type=file]')!;
+    const status = box.querySelector<HTMLElement>('.status')!;
+    const form = document.getElementById('add-images') as HTMLFormElement;
+    const supabase = createBrowserClient(url, key);
+    const MAX = 2400;
+
+    async function shrink(file: File): Promise<Blob> {
+      if (file.size < 1.5 * 1024 * 1024) return file;
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+      if (scale === 1 && file.size < 4 * 1024 * 1024) return file;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bmp.width * scale);
+      canvas.height = Math.round(bmp.height * scale);
+      canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      return await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('resize failed'))), 'image/jpeg', 0.88));
+    }
+
+    input.addEventListener('change', async () => {
+      const files = [...(input.files ?? [])];
+      if (!files.length) return;
+      input.disabled = true;
+      let done = 0;
+      try {
+        for (const file of files) {
+          status.textContent = `Uploading ${done + 1} of ${files.length}…`;
+          const blob = await shrink(file);
+          const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/png' ? 'png' : 'webp';
+          const path = `${folder}${crypto.randomUUID()}.${ext}`;
+          const { error } = await supabase.storage.from(bucket).upload(path, blob, { contentType: blob.type, cacheControl: '31536000' });
+          if (error) throw error;
+          const hidden = document.createElement('input');
+          hidden.type = 'hidden'; hidden.name = 'storage_path'; hidden.value = path;
+          form.appendChild(hidden);
+          done++;
+        }
+        status.textContent = 'Saving…';
+        form.submit();
+      } catch (err) {
+        status.textContent = `Upload failed: ${(err as Error).message}. ${done ? `${done} photo(s) uploaded; saving those.` : ''}`;
+        input.disabled = false;
+        if (done) form.submit();
+      }
+    });
+  }
+</script>
+
+<style>
+  .hidden { display: none; }
+  .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+  .photo { position: relative; border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem; display: grid; gap: 0.4rem; }
+  .photo img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; background: #eee; }
+  .photo label { font-weight: 500; font-size: 0.8rem; }
+  .photo .main { position: absolute; top: 0.9rem; left: 0.9rem; background: var(--ink); color: #fff; }
+  .upload { border: 2px dashed #cfcfd4; border-radius: 8px; padding: 1rem; margin-top: 1rem; }
+  .danger-zone { border-color: #f0b4b4; }
+</style>

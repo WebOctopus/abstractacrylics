@@ -1,0 +1,55 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { requireAdmin } from '../../lib/admin/auth';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+
+const count = async (table: string, filter?: [string, string]) => {
+  let q = supabase.from(table).select('id', { count: 'exact', head: true });
+  if (filter) q = q.eq(filter[0], filter[1]);
+  const { count } = await q;
+  return count ?? 0;
+};
+const [total, published, drafts, available, sizes, rates, toPack] = await Promise.all([
+  count('artworks'),
+  count('artworks', ['status', 'published']),
+  count('artworks', ['status', 'draft']),
+  count('artworks', ['original_status', 'available']),
+  count('print_sizes', ['active', 'true']),
+  count('shipping_rates', ['active', 'true']),
+  count('orders', ['status', 'paid']),
+]);
+---
+<AdminLayout title="Dashboard" email={user.email}>
+  <div class="spread">
+    <h1>Dashboard</h1>
+    <a class="btn" href="/admin/artworks/new">+ Add artwork</a>
+  </div>
+  <div class="stats">
+    <a class="card stat" href="/admin/orders?status=paid"><strong>{toPack}</strong><span>paid orders to pack</span></a>
+    <a class="card stat" href="/admin/artworks"><strong>{total}</strong><span>artworks</span></a>
+    <a class="card stat" href="/admin/artworks?status=published"><strong>{published}</strong><span>published</span></a>
+    <a class="card stat" href="/admin/artworks?status=draft"><strong>{drafts}</strong><span>drafts</span></a>
+    <a class="card stat" href="/admin/artworks?original=available"><strong>{available}</strong><span>originals for sale</span></a>
+    <a class="card stat" href="/admin/print-sizes"><strong>{sizes}</strong><span>active print sizes</span></a>
+    <a class="card stat" href="/admin/shipping"><strong>{rates}</strong><span>active shipping rates</span></a>
+  </div>
+  <div class="card">
+    <h2>How it works</h2>
+    <ol class="muted">
+      <li>Set up your <a href="/admin/print-sizes">print sizes</a> with default prices once.</li>
+      <li>Add each <a href="/admin/artworks">artwork</a>: details, original price, photos, and which print sizes to offer (with optional price overrides).</li>
+      <li>Set <a href="/admin/shipping">shipping rates</a> for originals and prints by region.</li>
+      <li>Change an artwork to <em>Published</em> when it is ready to appear in the shop.</li>
+    </ol>
+  </div>
+</AdminLayout>
+<style>
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
+  .stat { text-decoration: none; color: inherit; margin: 0; }
+  .stat strong { display: block; font-size: 2rem; }
+  .stat span { color: var(--muted); font-size: 0.9rem; }
+</style>
