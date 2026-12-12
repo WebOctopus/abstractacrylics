@@ -47,7 +47,7 @@ function cart() {
   return {
     lines: [
       { artworkId: ART, slug: 'blue', kind: 'original', printVariantId: null, title: 'Blue', variantLabel: 'Original painting', unitPricePence: 50000, quantity: 1, lineTotalPence: 50000, imageUrl: null },
-      { artworkId: PRINT_ART, slug: 'red', kind: 'print', printVariantId: VARIANT, title: 'Red', variantLabel: 'A3', unitPricePence: 4000, quantity: 2, lineTotalPence: 8000, imageUrl: null },
+      { artworkId: PRINT_ART, slug: 'red', kind: 'print', printVariantId: VARIANT, title: 'Red', variantLabel: 'Print, A3', unitPricePence: 4000, quantity: 2, lineTotalPence: 8000, imageUrl: null },
     ],
     shipping: { label: 'UK tracked', amountPence: 1500, minDays: 2, maxDays: 4, rateIds: ['r1'] },
     subtotalPence: 58000,
@@ -184,6 +184,7 @@ describe('POST /api/stripe-webhook', () => {
     expect(order).toMatchObject({ status: 'paid', customer_email: 'buyer@example.invalid', stripe_payment_intent_id: 'pi_123', needs_review: false });
     expect(db.tables.artworks[0]).toMatchObject({ original_status: 'sold', reserved_session_id: order.id });
     expect(notify).toHaveBeenCalledTimes(1);
+    expect((notify.mock.calls[0][0] as any).items.map((i: any) => i.variant)).toEqual(['Original', 'Print, A3']);
   });
 
   it('ignores a duplicate delivery of the same event', async () => {
