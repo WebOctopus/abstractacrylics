@@ -58,7 +58,8 @@ export function enquiryToMirola(e: EnquiryData): MirolaPayload {
     last_name: last,
     full_name: e.name,
     phone: e.phone,
-    tags: ['website', 'enquiry', `enquiry:${topic.toLowerCase()}`],
+    // Tags must exist in Mirola (Settings > Tags); topic lives in details.topic.
+    tags: ['website', 'enquiry'],
     opportunity_name: `Enquiry: ${topic}${e.artwork ? ` (${e.artwork})` : ''} from ${e.name}`,
     opportunity_value: 0,
     opportunity_stage: 'new',
