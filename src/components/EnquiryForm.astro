@@ -69,7 +69,7 @@ const error = Astro.url.searchParams.get('error');
 
   <!-- Honeypot: hidden from people, bots fill it in -->
   <div class="enquiry-form__hp" aria-hidden="true">
-    <label>Leave this empty <input name="company_website" type="text" tabindex="-1" autocomplete="off" /></label>
+    <label>Do not fill this in <input name="aa_hp_field" type="text" tabindex="-1" autocomplete="new-password" data-1p-ignore data-lpignore="true" /></label>
   </div>
   <input type="hidden" name="page_url" value={Astro.url.href} />
 
