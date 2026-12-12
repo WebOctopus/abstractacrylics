@@ -38,8 +38,11 @@ export const POST: APIRoute = async ({ request, redirect }) => {
     return json(400, { ok: false, error: 'Invalid request' });
   }
 
-  // Honeypot: real people never fill the hidden "company_website" field.
-  if (clean(raw.company_website, 200)) {
+  // Honeypot: real people never fill the hidden field. Named so browser
+  // autofill won't touch it (a field called "company_website" was being
+  // autofilled, silently dropping real enquiries).
+  if (clean(raw.aa_hp_field, 200)) {
+    console.warn('[enquiry] honeypot filled; dropping submission', clean(raw.email, 200));
     return wantsJson ? json(200, { ok: true }) : redirect('/contact/thanks', 303);
   }
 
@@ -63,6 +66,7 @@ export const POST: APIRoute = async ({ request, redirect }) => {
   }
 
   const results = await handleEnquiry(enquiry);
+  console.log('[enquiry] results', JSON.stringify(results));
   // Count it as delivered if Jamie got the alert or it reached Mirola.
   const delivered = results.some((r) => (r.step === 'email:admin' || r.step === 'mirola') && r.ok && !r.skipped);
   if (!delivered) {
