@@ -1,0 +1,32 @@
+---
+// Shown after Stripe redirects back. This page only reads the session to thank
+// the customer; orders are recorded by the webhook, never here.
+import { stripe } from '../../lib/payments/stripe';
+
+export const prerender = false;
+
+const sessionId = Astro.url.searchParams.get('session_id') ?? '';
+let email: string | null = null;
+let paid = false;
+if (/^cs_(test|live)_[A-Za-z0-9]+$/.test(sessionId)) {
+  try {
+    const session = await stripe().checkout.sessions.retrieve(sessionId);
+    email = session.customer_details?.email ?? null;
+    paid = session.payment_status !== 'unpaid';
+  } catch {
+    /* show the generic message */
+  }
+}
+---
+<html lang="en">
+  <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /><meta name="robots" content="noindex" /><title>Thank you | Abstract Acrylics</title></head>
+  <body>
+    <main>
+      <h1>Thank you for your order</h1>
+      {paid
+        ? <p>Your payment was successful.{email && <> A confirmation is on its way to {email}.</>}</p>
+        : <p>We've received your order and will email you as soon as the payment is confirmed.</p>}
+      <p><a href="/">Back to the gallery</a></p>
+    </main>
+  </body>
+</html>
