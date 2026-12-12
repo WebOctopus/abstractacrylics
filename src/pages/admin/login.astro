@@ -1,0 +1,52 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { createServerSupabase } from '../../lib/supabase';
+import { isAdmin, safeNext } from '../../lib/admin/auth';
+export const prerender = false;
+
+const next = safeNext(Astro.url.searchParams.get('next'));
+let error = Astro.url.searchParams.get('error') === 'not_admin'
+  ? 'That account is signed in but is not an admin.'
+  : '';
+let email = '';
+
+const supabase = createServerSupabase(Astro);
+
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  email = String(fd.get('email') ?? '').trim();
+  const password = String(fd.get('password') ?? '');
+  const { data, error: err } = await supabase.auth.signInWithPassword({ email, password });
+  if (err || !data.user) {
+    error = 'Email or password is incorrect.';
+  } else if (!isAdmin(data.user)) {
+    await supabase.auth.signOut();
+    error = 'That account is not an admin.';
+  } else {
+    return Astro.redirect(next, 303);
+  }
+} else {
+  const { data } = await supabase.auth.getUser();
+  if (isAdmin(data.user)) return Astro.redirect(next, 303);
+}
+---
+<AdminLayout title="Sign in">
+  <div class="card login">
+    <h1>Admin sign in</h1>
+    {error && <p class="flash err" role="alert">{error}</p>}
+    <form method="post">
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="username" required value={email} />
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required />
+      </div>
+      <button type="submit">Sign in</button>
+    </form>
+  </div>
+</AdminLayout>
+<style>
+  .login { max-width: 380px; margin: 4rem auto; }
+</style>
