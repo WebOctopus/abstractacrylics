@@ -1,0 +1,134 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { requireAdmin } from '../../lib/admin/auth';
+import { dbMessage } from '../../lib/admin/artworks';
+import { str, optStr, optInt, slugify, withMsg } from '../../lib/admin/form';
+import { isUuid } from '../../lib/admin/bulk';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+const here = '/admin/categories';
+let errors: string[] = [];
+
+const catMessage = (e: { code?: string; message: string }) =>
+  e.code === '23505' ? 'Another category already has that name or web address.' : dbMessage(e);
+
+function readCategory(fd: FormData, p: string) {
+  const name = str(fd, `${p}name`);
+  const slug = slugify(str(fd, `${p}slug`) || name);
+  const errs: string[] = [];
+  if (!name) errs.push('Each category needs a name.');
+  else if (!slug) errs.push(`Couldn't make a web address from "${name}".`);
+  return {
+    errs,
+    row: {
+      name,
+      slug,
+      description: optStr(fd, `${p}description`),
+      sort_order: optInt(fd, `${p}order`) ?? 0,
+      active: fd.get(`${p}active`) === 'on',
+    },
+  };
+}
+
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  const action = str(fd, '_action');
+  if (action === 'add') {
+    const { errs, row } = readCategory(fd, 'new_');
+    errors = errs;
+    if (!errors.length) {
+      const { error } = await supabase.from('categories').insert(row);
+      if (error) errors = [catMessage(error)];
+      else return Astro.redirect(withMsg(here, 'saved', `Added ${row.name}.`), 303);
+    }
+  }
+  if (action === 'save') {
+    const ids = fd.getAll('id').map(String).filter(isUuid);
+    for (const id of ids) {
+      const { errs, row } = readCategory(fd, `${id}_`);
+      if (errs.length) { errors.push(...errs); continue; }
+      const { error } = await supabase.from('categories').update(row).eq('id', id);
+      if (error) errors.push(`${row.name}: ${catMessage(error)}`);
+    }
+    if (!errors.length) return Astro.redirect(withMsg(here, 'saved', 'Categories saved.'), 303);
+  }
+  if (action === 'delete') {
+    const id = str(fd, 'id');
+    if (isUuid(id)) {
+      const { error } = await supabase.from('categories').delete().eq('id', id);
+      if (error) errors = [dbMessage(error)];
+      else return Astro.redirect(withMsg(here, 'saved', 'Category deleted. Its artworks are untouched.'), 303);
+    }
+  }
+}
+
+const [{ data: categories, error }, { data: links }] = await Promise.all([
+  supabase.from('categories').select('id, name, slug, description, sort_order, active').order('sort_order').order('name'),
+  supabase.from('artwork_categories').select('category_id'),
+]);
+const count = new Map<string, number>();
+for (const l of links ?? []) count.set(l.category_id, (count.get(l.category_id) ?? 0) + 1);
+---
+<AdminLayout title="Categories" email={user.email}>
+  <p><a href="/admin/artworks">← All artworks</a></p>
+  <h1>Categories</h1>
+  <p class="muted">Group paintings by type, such as “Pour paintings” or “Seascapes”. A painting can be in more than one category. Active categories with published paintings show as filters on the shop page.</p>
+  {error && <p class="flash err">Could not load categories: {error.message}</p>}
+  {errors.length > 0 && <div class="flash err" role="alert">{errors.map((e) => <div>{e}</div>)}</div>}
+
+  <form method="post" class="card">
+    <input type="hidden" name="_action" value="add" />
+    <h2>Add a category</h2>
+    <div class="grid">
+      <div class="field"><label for="new_name">Name</label><input id="new_name" name="new_name" type="text" required placeholder="e.g. Pour paintings" /></div>
+      <div class="field"><label for="new_slug">Web address <span class="hint">(optional)</span></label><input id="new_slug" name="new_slug" type="text" pattern="[a-z0-9-]*" placeholder="pour-paintings" /></div>
+      <div class="field"><label for="new_order">Order <span class="hint">(lower first)</span></label><input id="new_order" name="new_order" type="number" value={((categories?.length ?? 0) + 1) * 10} /></div>
+    </div>
+    <div class="field"><label for="new_description">Description <span class="hint">(optional)</span></label><input id="new_description" name="new_description" type="text" /></div>
+    <div class="row">
+      <label class="check"><input type="checkbox" name="new_active" checked /> Show on the shop</label>
+      <button type="submit">Add category</button>
+    </div>
+  </form>
+
+  {categories && categories.length > 0 && (
+    <form method="post" class="card">
+      <input type="hidden" name="_action" value="save" />
+      <h2>Your categories</h2>
+      <table>
+        <thead><tr><th>Name</th><th>Web address</th><th>Description</th><th>Order</th><th>Shown</th><th>Paintings</th><th></th></tr></thead>
+        <tbody>
+          {categories.map((c) => (
+            <tr>
+              <td><input type="hidden" name="id" value={c.id} /><input type="text" name={`${c.id}_name`} value={c.name} required aria-label="Name" /></td>
+              <td><input type="text" name={`${c.id}_slug`} value={c.slug} pattern="[a-z0-9-]*" aria-label="Web address" /></td>
+              <td><input type="text" name={`${c.id}_description`} value={c.description ?? ''} aria-label="Description" /></td>
+              <td style="width: 5.5rem"><input type="number" name={`${c.id}_order`} value={c.sort_order} aria-label="Order" /></td>
+              <td><input type="checkbox" name={`${c.id}_active`} checked={c.active} aria-label="Show on the shop" /></td>
+              <td><a href={`/admin/artworks?cat=${c.id}`}>{count.get(c.id) ?? 0}</a></td>
+              <td><button class="danger small" type="submit" form={`del-${c.id}`}>Delete</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p><button type="submit">Save categories</button></p>
+    </form>
+  )}
+  {categories?.map((c) => (
+    <form id={`del-${c.id}`} method="post" class="hidden" data-confirm={`Delete the category “${c.name}”? The paintings in it are not deleted.`}>
+      <input type="hidden" name="_action" value="delete" />
+      <input type="hidden" name="id" value={c.id} />
+    </form>
+  ))}
+</AdminLayout>
+<script>
+  for (const form of document.querySelectorAll<HTMLFormElement>('form[data-confirm]')) {
+    form.addEventListener('submit', (e) => { if (!confirm(form.dataset.confirm!)) e.preventDefault(); });
+  }
+</script>
+<style>
+  .hidden { display: none; }
+</style>

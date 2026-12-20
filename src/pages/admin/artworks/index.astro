@@ -1,79 +1,496 @@
 ---
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { requireAdmin } from '../../../lib/admin/auth';
-import { formatGBP } from '../../../lib/admin/form';
-import { imageUrl } from '../../../lib/supabase';
+import { dbMessage } from '../../../lib/admin/artworks';
+import { penceToPounds, poundsToPence, str } from '../../../lib/admin/form';
+import { BULK_ACTIONS, isBulkAction, selectedIds, parseRowEdits, diffLinks, isUuid, SORTS, parseSort } from '../../../lib/admin/bulk';
+import { IMAGE_BUCKET, imageUrl, isBucketPath } from '../../../lib/supabase';
 export const prerender = false;
 
 const auth = await requireAdmin(Astro);
 if ('redirect' in auth) return auth.redirect;
 const { supabase, user } = auth;
 
-const status = Astro.url.searchParams.get('status');
-const original = Astro.url.searchParams.get('original');
-const q = (Astro.url.searchParams.get('q') ?? '').trim();
+// Keep the current filters when we redirect back after a save.
+const keep = new URL(Astro.url);
+keep.searchParams.delete('saved');
+keep.searchParams.delete('error');
+const here = keep.pathname + keep.search;
+const back = (key: 'saved' | 'error', msg: string) => {
+  const u = new URL(here, 'http://x');
+  u.searchParams.set(key, msg);
+  return Astro.redirect(u.pathname + u.search, 303);
+};
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+let errors: string[] = [];
+
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  const action = str(fd, '_action');
+
+  // Inline edits ---------------------------------------------------------------
+  if (action === 'save_rows') {
+    const { rows, errors: errs } = parseRowEdits(fd);
+    errors = errs;
+    let saved = 0;
+    const now = new Date().toISOString();
+    const withCats = rows.filter((r) => r.categories !== null);
+    const { data: links } = withCats.length
+      ? await supabase.from('artwork_categories').select('artwork_id, category_id').in('artwork_id', withCats.map((r) => r.id))
+      : { data: [] as { artwork_id: string; category_id: string }[] };
+    for (const r of rows) {
+      const { error } = await supabase.from('artworks').update(r.patch).eq('id', r.id);
+      if (error) { errors.push(`${r.patch.title}: ${dbMessage(error)}`); continue; }
+      if (r.patch.status === 'published') {
+        await supabase.from('artworks').update({ published_at: now }).eq('id', r.id).is('published_at', null);
+      }
+      if (r.categories) {
+        const current = (links ?? []).filter((l) => l.artwork_id === r.id).map((l) => l.category_id);
+        const { add, remove } = diffLinks(r.id, current, r.categories);
+        if (remove.length) {
+          const { error: e } = await supabase.from('artwork_categories').delete().eq('artwork_id', r.id).in('category_id', remove);
+          if (e) errors.push(`${r.patch.title}: ${dbMessage(e)}`);
+        }
+        if (add.length) {
+          const { error: e } = await supabase.from('artwork_categories').upsert(add, { onConflict: 'artwork_id,category_id', ignoreDuplicates: true });
+          if (e) errors.push(`${r.patch.title}: ${dbMessage(e)}`);
+        }
+      }
+      saved++;
+    }
+    if (!errors.length) return back('saved', saved ? `Saved ${plural(saved, 'artwork')}.` : 'Nothing to save.');
+    if (saved) errors.unshift(`Saved ${plural(saved, 'artwork')}, but some rows need fixing:`);
+  }
+
+  // Bulk actions ---------------------------------------------------------------
+  if (action === 'bulk') {
+    const ids = selectedIds(fd);
+    const bulk = str(fd, 'bulk_action');
+    if (!ids.length) errors = ['Tick at least one artwork first.'];
+    else if (!isBulkAction(bulk)) errors = ['Choose a bulk action.'];
+    else {
+      const n = plural(ids.length, 'artwork');
+      const upd = async (patch: Record<string, unknown>, msg: string) => {
+        const { error } = await supabase.from('artworks').update(patch).in('id', ids);
+        return error ? (errors = [dbMessage(error)], null) : back('saved', msg);
+      };
+      let res: Response | null = null;
+      switch (bulk) {
+        case 'publish': {
+          const { error } = await supabase.from('artworks').update({ status: 'published' }).in('id', ids);
+          if (error) { errors = [dbMessage(error)]; break; }
+          await supabase.from('artworks').update({ published_at: new Date().toISOString() }).in('id', ids).is('published_at', null);
+          // Warn about anything a visitor can see but not buy.
+          const [{ data: aw }, { data: pv }] = await Promise.all([
+            supabase.from('artworks').select('id, original_status, original_price_pence, prints_enabled').in('id', ids),
+            supabase.from('print_variants').select('artwork_id').eq('active', true).in('artwork_id', ids),
+          ]);
+          const hasPrints = new Set((pv ?? []).map((v) => v.artwork_id));
+          const unbuyable = (aw ?? []).filter((a) =>
+            !(a.original_status === 'available' && a.original_price_pence) && !(a.prints_enabled && hasPrints.has(a.id))).length;
+          res = back('saved', `Published ${n}.` + (unbuyable
+            ? ` ${plural(unbuyable, 'of them has', 'of them have')} no original price or print sizes yet, so visitors can see but not buy ${unbuyable === 1 ? 'it' : 'them'}.`
+            : ''));
+          break;
+        }
+        case 'draft': res = await upd({ status: 'draft' }, `Moved ${n} to draft.`); break;
+        case 'feature': res = await upd({ featured: true }, `Featured ${n} on the home page.`); break;
+        case 'unfeature': res = await upd({ featured: false }, `Removed ${n} from the home page.`); break;
+        case 'prints_on': res = await upd({ prints_enabled: true }, `Prints switched on for ${n}.`); break;
+        case 'prints_off': res = await upd({ prints_enabled: false }, `Prints switched off for ${n}.`); break;
+        case 'original_not_for_sale': res = await upd({ original_status: 'not_for_sale' }, `Marked ${n} as not for sale.`); break;
+        case 'original_sold': res = await upd({ original_status: 'sold' }, `Marked ${n} as sold.`); break;
+        case 'original_available': {
+          const { data, error } = await supabase.from('artworks').update({ original_status: 'available' })
+            .in('id', ids).not('original_price_pence', 'is', null).select('id');
+          if (error) { errors = [dbMessage(error)]; break; }
+          const done = data?.length ?? 0;
+          const skipped = ids.length - done;
+          res = back('saved', `Marked ${plural(done, 'original')} for sale.` + (skipped ? ` Skipped ${skipped} with no price; set a price first.` : ''));
+          break;
+        }
+        case 'set_price': {
+          const raw = str(fd, 'bulk_price');
+          const p = poundsToPence(raw);
+          if (p === null || Number.isNaN(p)) { errors = ['Enter the price, like 450 or 450.00.']; break; }
+          res = await upd({ original_price_pence: p }, `Set the original price of ${n} to £${penceToPounds(p)}.`);
+          break;
+        }
+        case 'add_all_sizes': {
+          const { data: sizes, error } = await supabase.from('print_sizes').select('id').eq('active', true);
+          if (error) { errors = [dbMessage(error)]; break; }
+          if (!sizes?.length) { errors = ['There are no active print sizes. Add some under Print sizes first.']; break; }
+          const rows = ids.flatMap((artwork_id) => sizes.map((s) => ({ artwork_id, print_size_id: s.id, price_pence: null, active: true })));
+          // Existing rows (including custom prices) are left as they are.
+          const { error: e } = await supabase.from('print_variants').upsert(rows, { onConflict: 'artwork_id,print_size_id', ignoreDuplicates: true });
+          if (e) { errors = [dbMessage(e)]; break; }
+          await supabase.from('artworks').update({ prints_enabled: true }).in('id', ids);
+          res = back('saved', `${n} now offer all ${plural(sizes.length, 'print size')} at the default prices (custom prices kept).`);
+          break;
+        }
+        case 'add_category':
+        case 'remove_category': {
+          const cat = str(fd, 'bulk_category');
+          if (!isUuid(cat)) { errors = ['Choose a category.']; break; }
+          const { error } = bulk === 'add_category'
+            ? await supabase.from('artwork_categories').upsert(ids.map((artwork_id) => ({ artwork_id, category_id: cat })), { onConflict: 'artwork_id,category_id', ignoreDuplicates: true })
+            : await supabase.from('artwork_categories').delete().eq('category_id', cat).in('artwork_id', ids);
+          if (error) { errors = [dbMessage(error)]; break; }
+          res = back('saved', bulk === 'add_category' ? `Added ${n} to the category.` : `Removed ${n} from the category.`);
+          break;
+        }
+        case 'delete': {
+          if (str(fd, 'confirm_delete') !== 'yes') { errors = ['Deleting needs confirming. Please try again.']; break; }
+          const { data: imgs } = await supabase.from('artwork_images').select('storage_path').in('artwork_id', ids);
+          const { error } = await supabase.from('artworks').delete().in('id', ids);
+          if (error) { errors = [dbMessage(error)]; break; }
+          const bucketPaths = (imgs ?? []).map((i) => i.storage_path).filter(isBucketPath);
+          if (bucketPaths.length) await supabase.storage.from(IMAGE_BUCKET).remove(bucketPaths);
+          res = back('saved', `Deleted ${n}.`);
+          break;
+        }
+      }
+      if (res) return res;
+    }
+  }
+}
+
+// Filters and sorting -------------------------------------------------------------
+const params = Astro.url.searchParams;
+const status = params.get('status');
+const original = params.get('original');
+const cat = params.get('cat') ?? '';
+const flag = params.get('flag') ?? '';
+const q = (params.get('q') ?? '').trim();
+const sort = parseSort(params.get('sort'));
+const dir = params.get('dir') === 'desc' ? 'desc' : 'asc';
 
 let query = supabase
   .from('artworks')
-  .select('id, slug, title, year, original_price_pence, original_status, prints_enabled, status, featured, sort_order, artwork_images(storage_path, sort_order)')
-  .order('sort_order', { ascending: true })
+  .select('id, slug, title, year, original_price_pence, original_status, prints_enabled, status, featured, sort_order, updated_at, artwork_images(storage_path, sort_order), artwork_categories(category_id), print_variants(active)')
+  .order(SORTS[sort], { ascending: dir === 'asc', nullsFirst: false })
   .order('created_at', { ascending: false });
 if (status === 'draft' || status === 'published') query = query.eq('status', status);
 if (original && ['available', 'reserved', 'sold', 'not_for_sale'].includes(original)) query = query.eq('original_status', original);
+if (flag === 'featured') query = query.eq('featured', true);
+if (flag === 'no_price') query = query.is('original_price_pence', null);
+if (flag === 'no_prints') query = query.eq('prints_enabled', false);
 if (q) query = query.ilike('title', `%${q.replace(/[%_]/g, '')}%`);
-const { data: artworks, error } = await query;
+
+const [{ data: rawArtworks, error }, { data: categories }, { data: allStatuses }] = await Promise.all([
+  query,
+  supabase.from('categories').select('id, name, active').order('sort_order').order('name'),
+  supabase.from('artworks').select('status'),
+]);
+const artworks = (rawArtworks ?? []).filter((a: any) => {
+  const ids = (a.artwork_categories ?? []).map((l: any) => l.category_id);
+  if (cat === 'none') return ids.length === 0;
+  if (isUuid(cat)) return ids.includes(cat);
+  return true;
+});
+const counts = {
+  all: allStatuses?.length ?? 0,
+  published: allStatuses?.filter((a) => a.status === 'published').length ?? 0,
+  draft: allStatuses?.filter((a) => a.status === 'draft').length ?? 0,
+};
+const catName = new Map((categories ?? []).map((c) => [c.id, c.name]));
 
 const firstImage = (imgs: { storage_path: string; sort_order: number }[] | null) =>
   imgs && imgs.length ? [...imgs].sort((a, b) => a.sort_order - b.sort_order)[0].storage_path : null;
-const label: Record<string, string> = { available: 'For sale', reserved: 'Reserved', sold: 'Sold', not_for_sale: 'Not for sale' };
+
+const link = (changes: Record<string, string | null>) => {
+  const u = new URL(here, 'http://x');
+  for (const [k, v] of Object.entries(changes)) v === null || v === '' ? u.searchParams.delete(k) : u.searchParams.set(k, v);
+  return u.pathname + u.search;
+};
+const sortLink = (key: string) => link({ sort: key, dir: sort === key && dir === 'asc' ? 'desc' : 'asc' });
+const arrow = (key: string) => (sort === key ? (dir === 'asc' ? ' ▲' : ' ▼') : '');
+const filtered = !!(original || cat || flag || q);
 ---
 <AdminLayout title="Artworks" email={user.email} wide>
   <div class="spread">
     <h1>Artworks</h1>
-    <a class="btn" href="/admin/artworks/new">+ Add artwork</a>
+    <div class="row">
+      <a class="btn secondary" href="/admin/categories">Categories</a>
+      <a class="btn" href="/admin/artworks/new">+ Add artwork</a>
+    </div>
   </div>
+
+  <nav class="tabs" aria-label="Status">
+    <a href={link({ status: null })} class={!status ? 'on' : ''}>All <span>({counts.all})</span></a>
+    <a href={link({ status: 'published' })} class={status === 'published' ? 'on' : ''}>Published <span>({counts.published})</span></a>
+    <a href={link({ status: 'draft' })} class={status === 'draft' ? 'on' : ''}>Drafts <span>({counts.draft})</span></a>
+  </nav>
+
   <form class="row filters" method="get">
+    {status && <input type="hidden" name="status" value={status} />}
+    <input type="hidden" name="sort" value={sort} />
+    <input type="hidden" name="dir" value={dir} />
     <input type="text" name="q" placeholder="Search titles" value={q} />
-    <select name="status">
-      <option value="">Any status</option>
-      <option value="published" selected={status === 'published'}>Published</option>
-      <option value="draft" selected={status === 'draft'}>Draft</option>
+    <select name="cat" aria-label="Category">
+      <option value="">Any category</option>
+      {(categories ?? []).map((c) => <option value={c.id} selected={cat === c.id}>{c.name}{c.active ? '' : ' (hidden)'}</option>)}
+      <option value="none" selected={cat === 'none'}>No category</option>
     </select>
-    <select name="original">
+    <select name="original" aria-label="Original">
       <option value="">Any original</option>
       <option value="available" selected={original === 'available'}>For sale</option>
       <option value="reserved" selected={original === 'reserved'}>Reserved (in checkout)</option>
       <option value="sold" selected={original === 'sold'}>Sold</option>
       <option value="not_for_sale" selected={original === 'not_for_sale'}>Not for sale</option>
     </select>
+    <select name="flag" aria-label="More filters">
+      <option value="">Anything else</option>
+      <option value="featured" selected={flag === 'featured'}>Featured on home page</option>
+      <option value="no_price" selected={flag === 'no_price'}>No original price yet</option>
+      <option value="no_prints" selected={flag === 'no_prints'}>Prints switched off</option>
+    </select>
     <button class="secondary" type="submit">Filter</button>
+    {filtered && <a href={link({ q: null, cat: null, original: null, flag: null })}>Clear</a>}
   </form>
+
   {error && <p class="flash err">Could not load artworks: {error.message}</p>}
-  {artworks && artworks.length === 0 && <div class="card muted">No artworks yet. <a href="/admin/artworks/new">Add your first one.</a></div>}
-  {artworks && artworks.length > 0 && (
-    <table>
-      <thead><tr><th></th><th>Title</th><th>Status</th><th>Original</th><th>Prints</th><th>Order</th></tr></thead>
-      <tbody>
-        {artworks.map((a) => {
-          const img = firstImage(a.artwork_images as any);
-          return (
+  {errors.length > 0 && <div class="flash err" role="alert">{errors.map((e) => <div>{e}</div>)}</div>}
+  {!error && artworks.length === 0 && <div class="card muted">{filtered || status ? 'No artworks match these filters.' : <>No artworks yet. <a href="/admin/artworks/new">Add your first one.</a></>}</div>}
+
+  {artworks.length > 0 && (
+    <form method="post" id="grid">
+      {/* Enter in a cell triggers the first submit button in the form, so that is Save. */}
+      <button type="submit" name="_action" value="save_rows" class="offscreen" tabindex="-1" aria-hidden="true">Save</button>
+      <div class="toolbar">
+        <div class="row">
+          <select name="bulk_action" id="bulk_action" aria-label="Bulk action">
+            <option value="">Bulk actions…</option>
+            {Object.entries(BULK_ACTIONS).map(([k, v]) => <option value={k}>{v}</option>)}
+          </select>
+          <select name="bulk_category" id="bulk_category" aria-label="Category for bulk action" data-for="add_category remove_category">
+            <option value="">Choose category…</option>
+            {(categories ?? []).map((c) => <option value={c.id}>{c.name}</option>)}
+          </select>
+          <input type="text" inputmode="decimal" name="bulk_price" id="bulk_price" placeholder="Price £" aria-label="Price for bulk action" data-for="set_price" />
+          <input type="hidden" name="confirm_delete" id="confirm_delete" value="" />
+          <button class="secondary" type="submit" name="_action" value="bulk" id="apply">Apply</button>
+          <span class="muted" id="selcount" aria-live="polite"></span>
+        </div>
+        <div class="row">
+          <span class="muted small" id="dirtynote"></span>
+          <button type="submit" name="_action" value="save_rows" id="save" formnovalidate>Save changes</button>
+        </div>
+      </div>
+      <div class="tablewrap">
+        <table class="sheet">
+          <thead>
             <tr>
-              <td>{img ? <img class="thumb" src={imageUrl(img) ?? ''} alt="" loading="lazy" /> : <span class="thumb" />}</td>
-              <td><a href={`/admin/artworks/${a.id}`}><strong>{a.title}</strong></a>{a.featured && <span class="pill"> ★ Featured</span>}<div class="muted small">{a.year ?? ''}</div></td>
-              <td><span class={`pill ${a.status}`}>{a.status === 'published' ? 'Published' : 'Draft'}</span></td>
-              <td><span class={`pill ${a.original_status}`}>{label[a.original_status] ?? a.original_status}</span> <span class="muted">{a.original_status === 'available' ? formatGBP(a.original_price_pence) : ''}</span></td>
-              <td>{a.prints_enabled ? 'Yes' : 'No'}</td>
-              <td class="muted">{a.sort_order}</td>
+              <th class="c-sel"><input type="checkbox" id="selall" aria-label="Select all" /></th>
+              <th></th>
+              <th><a href={sortLink('title')}>Title{arrow('title')}</a></th>
+              <th>Categories</th>
+              <th><a href={sortLink('status')}>Shop{arrow('status')}</a></th>
+              <th>Original</th>
+              <th><a href={sortLink('price')}>Price £{arrow('price')}</a></th>
+              <th title="Sell prints">Prints</th>
+              <th title="Feature on the home page">★</th>
+              <th><a href={sortLink('order')}>Order{arrow('order')}</a></th>
             </tr>
-          );
-        })}
-      </tbody>
-    </table>
+          </thead>
+          <tbody>
+            {artworks.map((a: any) => {
+              const img = firstImage(a.artwork_images);
+              const f = (k: string) => `r_${a.id}_${k}`;
+              const mine: string[] = (a.artwork_categories ?? []).map((l: any) => l.category_id);
+              const sizes = (a.print_variants ?? []).filter((v: any) => v.active).length;
+              return (
+                <tr data-id={a.id}>
+                  <td class="c-sel"><input type="checkbox" class="sel" name="select" value={a.id} aria-label={`Select ${a.title}`} /></td>
+                  <td>
+                    <input type="hidden" name="row" value={a.id} />
+                    <a href={`/admin/artworks/${a.id}`} tabindex="-1">{img ? <img class="thumb" src={imageUrl(img) ?? ''} alt="" loading="lazy" /> : <span class="thumb" />}</a>
+                  </td>
+                  <td class="c-title">
+                    <input type="text" name={f('title')} value={a.title} aria-label="Title" required />
+                    <div class="small links">
+                      <a href={`/admin/artworks/${a.id}`}>Edit all details</a>
+                      {a.status === 'published' && <a href={`/shop/${a.slug}`} target="_blank" rel="noopener">View ↗</a>}
+                      {a.year && <span class="muted">{a.year}</span>}
+                    </div>
+                  </td>
+                  <td class="c-cats">
+                    <input type="hidden" name={f('cats_present')} value="1" />
+                    <details class="cats">
+                      <summary>{mine.length ? mine.map((c) => <span class="pill">{catName.get(c) ?? '?'}</span>) : <span class="muted">+ Add</span>}</summary>
+                      <div class="catpop">
+                        {(categories ?? []).length === 0 && <p class="muted small">No categories yet. <a href="/admin/categories">Create some</a>.</p>}
+                        {(categories ?? []).map((c) => (
+                          <label class="check"><input type="checkbox" name={f('cats')} value={c.id} checked={mine.includes(c.id)} data-name={c.name} /> {c.name}</label>
+                        ))}
+                      </div>
+                    </details>
+                  </td>
+                  <td>
+                    <select name={f('status')} aria-label="Shop visibility" class={`st ${a.status}`}>
+                      <option value="draft" selected={a.status !== 'published'}>Draft</option>
+                      <option value="published" selected={a.status === 'published'}>Published</option>
+                    </select>
+                  </td>
+                  <td>
+                    <select name={f('original')} aria-label="Original painting">
+                      <option value="available" selected={a.original_status === 'available'}>For sale</option>
+                      {a.original_status === 'reserved' && <option value="reserved" selected>Reserved</option>}
+                      <option value="sold" selected={a.original_status === 'sold'}>Sold</option>
+                      <option value="not_for_sale" selected={a.original_status === 'not_for_sale'}>Not for sale</option>
+                    </select>
+                  </td>
+                  <td class="c-price"><input type="text" inputmode="decimal" name={f('price')} value={penceToPounds(a.original_price_pence)} placeholder="—" aria-label="Original price in pounds" /></td>
+                  <td class="c-mid">
+                    <input type="checkbox" name={f('prints')} checked={a.prints_enabled} aria-label="Sell prints" />
+                    <div class="small muted" title="Print sizes offered">{a.prints_enabled ? (sizes ? `${sizes} size${sizes === 1 ? '' : 's'}` : 'no sizes') : ''}</div>
+                  </td>
+                  <td class="c-mid"><input type="checkbox" name={f('featured')} checked={a.featured} aria-label="Feature on home page" /></td>
+                  <td class="c-order"><input type="number" name={f('order')} value={a.sort_order} aria-label="Display order" /></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p class="muted small">Showing {plural(artworks.length, 'artwork')}. Edit any cell, then press <strong>Save changes</strong> (or Enter). Tick rows and use <strong>Bulk actions</strong> to change many at once; shift-click to tick a range.</p>
+    </form>
   )}
 </AdminLayout>
+
+<script>
+  const form = document.getElementById('grid') as HTMLFormElement | null;
+  if (form) {
+    const dirty = new Set<string>();
+    const hidden = document.createElement('input');
+    hidden.type = 'hidden'; hidden.name = 'dirty'; hidden.value = '';
+    form.appendChild(hidden);
+    const save = document.getElementById('save') as HTMLButtonElement;
+    const note = document.getElementById('dirtynote')!;
+    const refreshDirty = () => {
+      hidden.value = [...dirty].join(',');
+      save.textContent = dirty.size ? `Save changes (${dirty.size})` : 'Save changes';
+      note.textContent = dirty.size ? 'Unsaved changes' : '';
+    };
+    refreshDirty();
+
+    const markRow = (el: Element) => {
+      const tr = el.closest('tr[data-id]') as HTMLElement | null;
+      if (!tr || el.classList.contains('sel')) return;
+      dirty.add(tr.dataset.id!);
+      tr.classList.add('dirty');
+      refreshDirty();
+    };
+    form.addEventListener('input', (e) => markRow(e.target as Element));
+    form.addEventListener('change', (e) => markRow(e.target as Element));
+
+    // Category chips follow the ticked boxes.
+    for (const d of form.querySelectorAll<HTMLDetailsElement>('details.cats')) {
+      d.addEventListener('change', () => {
+        const names = [...d.querySelectorAll<HTMLInputElement>('input:checked')].map((i) => i.dataset.name!);
+        const s = d.querySelector('summary')!;
+        s.replaceChildren(...(names.length
+          ? names.map((n) => Object.assign(document.createElement('span'), { className: 'pill', textContent: n }))
+          : [Object.assign(document.createElement('span'), { className: 'muted', textContent: '+ Add' })]));
+      });
+    }
+    // Close an open category picker when clicking elsewhere.
+    document.addEventListener('click', (e) => {
+      for (const d of form.querySelectorAll<HTMLDetailsElement>('details.cats[open]')) {
+        if (!d.contains(e.target as Node)) d.open = false;
+      }
+    });
+
+    // Selection.
+    const boxes = [...form.querySelectorAll<HTMLInputElement>('input.sel')];
+    const all = document.getElementById('selall') as HTMLInputElement;
+    const count = document.getElementById('selcount')!;
+    const refreshSel = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      count.textContent = n ? `${n} selected` : '';
+      all.checked = n > 0 && n === boxes.length;
+      all.indeterminate = n > 0 && n < boxes.length;
+      for (const b of boxes) b.closest('tr')!.classList.toggle('picked', b.checked);
+    };
+    all.addEventListener('change', () => { for (const b of boxes) b.checked = all.checked; refreshSel(); });
+    let last: number | null = null;
+    boxes.forEach((b, i) => b.addEventListener('click', (e) => {
+      if ((e as MouseEvent).shiftKey && last !== null) {
+        const [from, to] = [Math.min(last, i), Math.max(last, i)];
+        for (let j = from; j <= to; j++) boxes[j].checked = b.checked;
+      }
+      last = i;
+      refreshSel();
+    }));
+    refreshSel();
+
+    // Show the extra input a bulk action needs.
+    const action = document.getElementById('bulk_action') as HTMLSelectElement;
+    const extras = [...form.querySelectorAll<HTMLElement>('[data-for]')];
+    const refreshExtras = () => { for (const x of extras) x.hidden = !x.dataset.for!.split(' ').includes(action.value); };
+    action.addEventListener('change', refreshExtras);
+    refreshExtras();
+
+    let submitting = false;
+    form.addEventListener('submit', (e) => {
+      const btn = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+      if (btn?.value === 'bulk') {
+        const n = boxes.filter((b) => b.checked).length;
+        if (!n) { e.preventDefault(); count.textContent = 'Tick at least one artwork first.'; return; }
+        if (!action.value) { e.preventDefault(); count.textContent = 'Choose a bulk action.'; return; }
+        if (dirty.size && !confirm('You have unsaved edits in the table. Applying a bulk action will discard them. Continue?')) { e.preventDefault(); return; }
+        if (action.value === 'delete') {
+          if (!confirm(`Delete ${n} artwork${n === 1 ? '' : 's'} permanently, with their photos and print options? This can't be undone.`)) { e.preventDefault(); return; }
+          (document.getElementById('confirm_delete') as HTMLInputElement).value = 'yes';
+        }
+      } else if (!dirty.size) {
+        e.preventDefault();
+        note.textContent = 'Nothing has changed yet.';
+        return;
+      }
+      submitting = true;
+    });
+    window.addEventListener('beforeunload', (e) => { if (dirty.size && !submitting) e.preventDefault(); });
+  }
+</script>
+
 <style>
+  .tabs { display: flex; gap: 1rem; margin: 0 0 0.75rem; font-size: 0.9rem; }
+  .tabs a { text-decoration: none; color: var(--muted); }
+  .tabs a.on { color: var(--ink); font-weight: 700; }
+  .tabs span { font-weight: 400; }
   .filters { margin-bottom: 1rem; }
-  .filters input { max-width: 260px; }
+  .filters input[type=text] { max-width: 240px; }
   .filters select { width: auto; }
   .small { font-size: 0.8rem; }
+  .offscreen { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+  .toolbar { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; align-items: center; background: var(--bg); padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+  .toolbar select, .toolbar input[type=text] { width: auto; }
+  .toolbar input[type=text] { max-width: 120px; }
+  .tablewrap { overflow-x: auto; }
+  table.sheet { min-width: 980px; }
+  table.sheet td { padding: 0.4rem 0.4rem; }
+  table.sheet th a { color: inherit; text-decoration: none; }
+  table.sheet tr.dirty td { background: #fffbeb; }
+  table.sheet tr.picked td { background: #eef2ff; }
+  table.sheet tr.dirty.picked td { background: #fdf2d0; }
+  .c-sel { width: 2rem; }
+  .c-sel input { width: 1rem; height: 1rem; }
+  .c-title { min-width: 220px; }
+  .c-title input { font-weight: 600; }
+  .links { display: flex; gap: 0.75rem; margin-top: 0.2rem; }
+  .c-cats { min-width: 140px; max-width: 220px; }
+  .c-price input { width: 6.5rem; }
+  .c-order input { width: 4.5rem; }
+  .c-mid { text-align: center; }
+  .c-mid input { width: 1.1rem; height: 1.1rem; }
+  select.st.published { background: var(--ok-bg); color: var(--ok); }
+  select.st.draft { background: #fef3c7; color: #92400e; }
+  details.cats { position: relative; }
+  details.cats summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.2rem; border-radius: 6px; }
+  details.cats summary::-webkit-details-marker { display: none; }
+  details.cats summary:hover { background: #f0f0f2; }
+  .catpop { position: absolute; z-index: 10; top: 100%; left: 0; min-width: 200px; max-height: 260px; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.12); padding: 0.5rem 0.75rem; display: grid; gap: 0.35rem; }
+  .catpop label { font-weight: 500; margin: 0; }
 </style>

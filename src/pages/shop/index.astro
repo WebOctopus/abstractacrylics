@@ -2,22 +2,41 @@
 import Layout from '../../layouts/Layout.astro';
 import ArtworkCard from '../../components/ArtworkCard.astro';
 import { createPublicClient, isSupabaseConfigured } from '../../lib/supabase';
-import { listArtworks, isOriginalAvailable, type Artwork } from '../../lib/catalogue';
+import { listArtworks, listCategories, isOriginalAvailable, type Artwork, type Category } from '../../lib/catalogue';
 
 const filter = Astro.url.searchParams.get('show') ?? 'all';
+const catSlug = Astro.url.searchParams.get('category') ?? '';
 let artworks: Artwork[] = [];
+let categories: Category[] = [];
 let loadError = false;
 if (isSupabaseConfigured()) {
+  const client = createPublicClient();
   try {
-    artworks = await listArtworks(createPublicClient());
+    artworks = await listArtworks(client);
   } catch (e) {
     console.error('Shop: could not load artworks', e);
     loadError = true;
   }
+  try {
+    categories = await listCategories(client);
+  } catch (e) {
+    console.error('Shop: could not load categories', e); // the shop still works without them
+  }
 }
+// Only offer categories that have something in them.
+const usedCats = categories.filter((c) => artworks.some((a) => a.categoryIds.includes(c.id)));
+const currentCat = usedCats.find((c) => c.slug === catSlug) ?? null;
 const shown = artworks.filter((a) =>
-  filter === 'originals' ? isOriginalAvailable(a) : filter === 'prints' ? a.prints.length > 0 : true,
+  (filter === 'originals' ? isOriginalAvailable(a) : filter === 'prints' ? a.prints.length > 0 : true) &&
+  (!currentCat || a.categoryIds.includes(currentCat.id)),
 );
+const shopLink = (show: string, category: string | null) => {
+  const p = new URLSearchParams();
+  if (show !== 'all') p.set('show', show);
+  if (category) p.set('category', category);
+  const qs = p.toString();
+  return qs ? `/shop?${qs}` : '/shop';
+};
 const tabs = [
   { key: 'all', label: 'All work' },
   { key: 'originals', label: 'Originals available' },
@@ -31,8 +50,15 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=120, st
       <p class="eyebrow">Shop</p>
       <h1>The collection</h1>
       <nav class="tabs" aria-label="Filter">
-        {tabs.map((t) => <a href={t.key === 'all' ? '/shop' : `/shop?show=${t.key}`} aria-current={filter === t.key ? 'page' : undefined}>{t.label}</a>)}
+        {tabs.map((t) => <a href={shopLink(t.key, currentCat?.slug ?? null)} aria-current={filter === t.key ? 'page' : undefined}>{t.label}</a>)}
       </nav>
+      {usedCats.length > 0 && (
+        <nav class="tabs cats" aria-label="Category">
+          <a href={shopLink(filter, null)} aria-current={!currentCat ? 'page' : undefined}>All styles</a>
+          {usedCats.map((c) => <a href={shopLink(filter, c.slug)} aria-current={currentCat?.id === c.id ? 'page' : undefined}>{c.name}</a>)}
+        </nav>
+      )}
+      {currentCat?.description && <p class="catdesc">{currentCat.description}</p>}
       {loadError && <p class="notice error">Sorry, the shop couldn't load just now. Please try again in a minute.</p>}
       {!loadError && shown.length === 0 && <p class="notice">Nothing to show here yet. New paintings are on the way.</p>}
       <div class="grid">{shown.map((a) => <ArtworkCard artwork={a} />)}</div>
@@ -43,4 +69,7 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=120, st
   .tabs { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1.5rem 0 2.5rem; }
   .tabs a { text-decoration: none; padding: 0.45rem 0.95rem; border: 1px solid var(--line); border-radius: 999px; font-size: 0.9rem; background: var(--white); }
   .tabs a[aria-current='page'] { background: var(--ink); color: var(--white); border-color: var(--ink); }
+  .tabs.cats { margin-top: -1.5rem; }
+  .tabs.cats a { font-size: 0.85rem; padding: 0.35rem 0.8rem; }
+  .catdesc { margin: -1rem 0 2rem; max-width: 60ch; }
 </style>

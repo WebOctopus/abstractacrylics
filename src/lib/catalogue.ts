@@ -43,6 +43,15 @@ export interface Artwork {
   sort_order: number;
   images: ArtworkImage[];
   prints: PrintOption[];
+  /** Ids of the artwork's active categories (only filled in by listArtworks). */
+  categoryIds: string[];
+}
+
+export interface Category {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
 }
 
 export const ARTWORK_COLUMNS =
@@ -87,8 +96,9 @@ export function mapArtwork(row: any): Artwork {
         .sort((a: PrintOption, b: PrintOption) => a.sortOrder - b.sortOrder)
     : [];
 
-  const { artwork_images: _i, print_variants: _v, ...rest } = row;
-  return { ...rest, images, prints };
+  const categoryIds: string[] = (row.artwork_categories ?? []).map((l: any) => l.category_id);
+  const { artwork_images: _i, print_variants: _v, artwork_categories: _c, ...rest } = row;
+  return { ...rest, images, prints, categoryIds };
 }
 
 export async function listArtworks(
@@ -97,7 +107,7 @@ export async function listArtworks(
 ): Promise<Artwork[]> {
   let q = supabase
     .from('artworks')
-    .select(ARTWORK_SELECT)
+    .select(`${ARTWORK_SELECT},artwork_categories(category_id)`)
     .eq('status', 'published')
     .order('sort_order', { ascending: true })
     .order('published_at', { ascending: false, nullsFirst: false });
@@ -106,6 +116,18 @@ export async function listArtworks(
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []).map(mapArtwork);
+}
+
+/** Active categories, in display order. */
+export async function listCategories(supabase: SupabaseClient): Promise<Category[]> {
+  const { data, error } = await supabase
+    .from('categories')
+    .select('id,slug,name,description')
+    .eq('active', true)
+    .order('sort_order', { ascending: true })
+    .order('name', { ascending: true });
+  if (error) throw error;
+  return data ?? [];
 }
 
 export async function getArtworkBySlug(supabase: SupabaseClient, slug: string): Promise<Artwork | null> {
