@@ -3,6 +3,7 @@ import AdminLayout from '../../../layouts/AdminLayout.astro';
 import ArtworkFields from '../../../components/admin/ArtworkFields.astro';
 import { requireAdmin } from '../../../lib/admin/auth';
 import { parseArtwork, dbMessage } from '../../../lib/admin/artworks';
+import { diffLinks, isUuid } from '../../../lib/admin/bulk';
 import { str, optInt, poundsToPence, penceToPounds, formatGBP, withMsg } from '../../../lib/admin/form';
 import { IMAGE_BUCKET, imageUrl, isBucketPath, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../../lib/supabase';
 export const prerender = false;
@@ -33,6 +34,20 @@ if (Astro.request.method === 'POST') {
       const { error } = await supabase.from('artworks').update(patch).eq('id', id);
       if (error) errors = [dbMessage(error)];
       else return Astro.redirect(withMsg(here, 'saved', 'Details saved.'), 303);
+    }
+  }
+
+  if (action === 'save_categories') {
+    const wanted = [...new Set(fd.getAll('category_id').map(String).filter(isUuid))];
+    const { data: cur, error: e1 } = await supabase.from('artwork_categories').select('category_id').eq('artwork_id', id);
+    if (e1) errors = [dbMessage(e1)];
+    else {
+      const { add, remove } = diffLinks(id, (cur ?? []).map((c) => c.category_id), wanted);
+      const r1 = remove.length ? await supabase.from('artwork_categories').delete().eq('artwork_id', id).in('category_id', remove) : { error: null };
+      const r2 = add.length ? await supabase.from('artwork_categories').insert(add) : { error: null };
+      const err = r1.error ?? r2.error;
+      if (err) errors = [dbMessage(err)];
+      else return Astro.redirect(withMsg(here, 'saved', 'Categories saved.') + '#categories', 303);
     }
   }
 
@@ -108,12 +123,15 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const [{ data: artwork }, { data: images }, { data: sizes }, { data: prices }] = await Promise.all([
+const [{ data: artwork }, { data: images }, { data: sizes }, { data: prices }, { data: categories }, { data: myCats }] = await Promise.all([
   supabase.from('artworks').select('*').eq('id', id).maybeSingle(),
   supabase.from('artwork_images').select('id, storage_path, alt, sort_order').eq('artwork_id', id).order('sort_order'),
   supabase.from('print_sizes').select('id, label, width_cm, height_cm, default_price_pence, active').order('sort_order'),
   supabase.from('print_variants').select('print_size_id, price_pence, active').eq('artwork_id', id),
+  supabase.from('categories').select('id, name, active').order('sort_order').order('name'),
+  supabase.from('artwork_categories').select('category_id').eq('artwork_id', id),
 ]);
+const inCat = new Set((myCats ?? []).map((c) => c.category_id));
 if (!artwork) return Astro.redirect(withMsg('/admin/artworks', 'error', 'Artwork not found.'), 303);
 
 const priceBySize = new Map((prices ?? []).map((p) => [p.print_size_id, p]));
@@ -171,6 +189,23 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
     <input type="hidden" name="_action" value="save_details" />
     <ArtworkFields a={draft ?? artwork} />
     <p><button type="submit">Save details</button></p>
+  </form>
+
+  <form method="post" class="card" id="categories">
+    <input type="hidden" name="_action" value="save_categories" />
+    <h2>Categories</h2>
+    {(categories ?? []).length === 0 ? (
+      <p class="muted">No categories yet. <a href="/admin/categories">Create some</a> to group paintings by type.</p>
+    ) : (
+      <>
+        <div class="catlist">
+          {(categories ?? []).map((c) => (
+            <label class="check"><input type="checkbox" name="category_id" value={c.id} checked={inCat.has(c.id)} /> {c.name}{!c.active && <span class="muted"> (hidden)</span>}</label>
+          ))}
+        </div>
+        <p class="row"><button type="submit">Save categories</button> <a href="/admin/categories">Manage categories</a></p>
+      </>
+    )}
   </form>
 
   <form method="post" class="card" id="prints">
@@ -281,4 +316,5 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
   .photo .main { position: absolute; top: 0.9rem; left: 0.9rem; background: var(--ink); color: #fff; }
   .upload { border: 2px dashed #cfcfd4; border-radius: 8px; padding: 1rem; margin-top: 1rem; }
   .danger-zone { border-color: #f0b4b4; }
+  .catlist { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin-bottom: 0.5rem; }
 </style>

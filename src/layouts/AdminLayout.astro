@@ -7,6 +7,7 @@ const error = Astro.url.searchParams.get('error');
 const nav = [
   { href: '/admin', label: 'Dashboard' },
   { href: '/admin/artworks', label: 'Artworks' },
+  { href: '/admin/categories', label: 'Categories' },
   { href: '/admin/print-sizes', label: 'Print sizes' },
   { href: '/admin/shipping', label: 'Postage & packaging' },
   { href: '/admin/orders', label: 'Orders' },
@@ -52,7 +53,7 @@ const active = (href: string) => (href === '/admin' ? path === '/admin' || path 
   * { box-sizing: border-box; }
   body { margin: 0; }
   main { max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
-  main.wide { max-width: 1200px; }
+  main.wide { max-width: 1440px; }
   h1 { font-size: 1.6rem; margin: 0.5rem 0 1rem; }
   h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
   a { color: var(--accent); }
