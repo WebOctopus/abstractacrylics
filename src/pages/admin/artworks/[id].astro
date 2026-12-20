@@ -4,7 +4,7 @@ import ArtworkFields from '../../../components/admin/ArtworkFields.astro';
 import { requireAdmin } from '../../../lib/admin/auth';
 import { parseArtwork, dbMessage } from '../../../lib/admin/artworks';
 import { str, optInt, poundsToPence, penceToPounds, formatGBP, withMsg } from '../../../lib/admin/form';
-import { IMAGE_BUCKET, imageUrl, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../../lib/supabase';
+import { IMAGE_BUCKET, imageUrl, isBucketPath, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../../lib/supabase';
 export const prerender = false;
 
 const auth = await requireAdmin(Astro);
@@ -86,7 +86,7 @@ if (Astro.request.method === 'POST') {
       const { error } = await supabase.from('artwork_images').delete().eq('id', img.id);
       if (error) errors = [dbMessage(error)];
       else {
-        await supabase.storage.from(IMAGE_BUCKET).remove([img.storage_path]);
+        if (isBucketPath(img.storage_path)) await supabase.storage.from(IMAGE_BUCKET).remove([img.storage_path]);
         return Astro.redirect(withMsg(here, 'saved', 'Photo removed.') + '#photos', 303);
       }
     }
@@ -100,7 +100,8 @@ if (Astro.request.method === 'POST') {
       const { error } = await supabase.from('artworks').delete().eq('id', id);
       if (error) errors = [dbMessage(error)];
       else {
-        if (imgs?.length) await supabase.storage.from(IMAGE_BUCKET).remove(imgs.map((i) => i.storage_path));
+        const bucketPaths = (imgs ?? []).map((i) => i.storage_path).filter(isBucketPath);
+        if (bucketPaths.length) await supabase.storage.from(IMAGE_BUCKET).remove(bucketPaths);
         return Astro.redirect(withMsg('/admin/artworks', 'saved', 'Artwork deleted.'), 303);
       }
     }

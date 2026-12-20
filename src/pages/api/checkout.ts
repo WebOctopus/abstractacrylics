@@ -122,7 +122,7 @@ export function sessionParams(orderRef: string, region: ShippingRegion, cart: Pr
         unit_amount: l.unitPricePence,
         product_data: {
           name: l.variantLabel ? `${l.title} (${l.variantLabel})` : l.title,
-          images: l.imageUrl?.startsWith('https://') ? [l.imageUrl] : undefined,
+          images: stripeImage(l.imageUrl),
           metadata: { artwork_id: l.artworkId, kind: l.kind, print_variant_id: l.printVariantId ?? '' },
         },
       },
@@ -150,4 +150,11 @@ export function sessionParams(orderRef: string, region: ShippingRegion, cart: Pr
     cancel_url: `${base}/checkout/cancelled`,
     // Payment methods (cards, Link, wallets) are managed in the Dashboard: dynamic payment methods.
   };
+}
+
+/** Stripe needs an absolute https URL; site paths ("/artworks/...") get the site origin. */
+function stripeImage(url: string | null | undefined): string[] | undefined {
+  if (!url) return undefined;
+  const abs = url.startsWith('/') ? `${siteUrl()}${url}` : url;
+  return abs.startsWith('https://') ? [abs] : undefined;
 }
