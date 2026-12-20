@@ -71,10 +71,21 @@ export async function isAdmin(supabase: SupabaseClient): Promise<boolean> {
   return data.user?.app_metadata?.role === 'admin';
 }
 
-/** Public URL of a file in the artwork-images bucket. */
+/**
+ * Public URL of an artwork photo. storage_path is normally a path in the
+ * artwork-images bucket, but it may also be a full URL, or a site path
+ * starting with "/" for photos shipped with the site (public/artworks/...,
+ * e.g. the Facebook photo import).
+ */
 export function imageUrl(storagePath: string | null | undefined): string | null {
   if (!storagePath) return null;
   if (/^https?:\/\//.test(storagePath)) return storagePath;
+  if (storagePath.startsWith('/')) return storagePath;
   const path = storagePath.split('/').map(encodeURIComponent).join('/');
   return `${SUPABASE_URL}/storage/v1/object/public/${IMAGE_BUCKET}/${path}`;
+}
+
+/** True when storage_path points into the artwork-images bucket (not a URL or a site path). */
+export function isBucketPath(storagePath: string): boolean {
+  return !storagePath.startsWith('/') && !/^https?:\/\//.test(storagePath);
 }
