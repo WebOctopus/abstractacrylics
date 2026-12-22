@@ -8,7 +8,12 @@ const links = [
 ---
 <header class="site-header">
   <div class="container bar">
-    <a href="/" class="logo">Abstract<span>Acrylics</span></a>
+    <a href="/" class="logo">
+      <picture>
+        <source media="(max-width: 700px)" srcset="/brand/logo-stacked.svg" width="261" height="132" />
+        <img src="/brand/logo.svg" alt="Abstract Acrylics" width="501" height="69" />
+      </picture>
+    </a>
     <nav aria-label="Main">
       {links.map((l) => (
         <a href={l.href} aria-current={path.startsWith(l.href) ? 'page' : undefined}>{l.label}</a>
@@ -26,12 +31,14 @@ const links = [
 <style>
   .site-header { border-bottom: 1px solid var(--line); background: var(--paper); position: sticky; top: 0; z-index: 10; }
   .bar { display: flex; align-items: center; justify-content: space-between; height: 72px; gap: 1rem; }
-  .logo { font-family: var(--font-display); font-size: 1.4rem; text-decoration: none; letter-spacing: -0.01em; }
-  .logo span { color: var(--accent); }
+  .logo { flex-shrink: 0; }
+  .logo img { height: 40px; width: auto; }
+  @media (max-width: 700px) { .logo img { height: 54px; } }
+  @media (max-width: 360px) { .logo img { height: 46px; } }
   nav { display: flex; gap: 1.5rem; align-items: center; font-size: 0.95rem; }
   nav a { text-decoration: none; }
   nav a[aria-current='page'], nav a:hover { color: var(--accent); }
   .count { display: inline-grid; place-items: center; min-width: 1.4rem; height: 1.4rem; border-radius: 999px; background: var(--ink); color: var(--white); font-size: 0.75rem; margin-left: 0.25rem; }
   .basket-link { white-space: nowrap; }
-  @media (max-width: 560px) { nav { gap: 0.75rem; font-size: 0.85rem; } .logo { font-size: 1.05rem; } .basket-label { display: none; } }
+  @media (max-width: 560px) { nav { gap: 0.75rem; font-size: 0.85rem; } .basket-label { display: none; } }
 </style>
