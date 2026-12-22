@@ -8,7 +8,7 @@ interface Props {
   description?: string;
   image?: string | null;
 }
-const { title, description = 'Original abstract acrylic paintings and fine-art prints by Jamie, made in the UK.', image } = Astro.props;
+const { title, description = 'Original abstract acrylic paintings and fine-art prints by Jamie Scott, made in the UK.', image } = Astro.props;
 const fullTitle = title.includes('Abstract Acrylics') ? title : `${title} | Abstract Acrylics`;
 const canonical = new URL(Astro.url.pathname, Astro.site ?? Astro.url);
 ---
