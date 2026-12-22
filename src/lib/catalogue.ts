@@ -118,6 +118,17 @@ export async function listArtworks(
   return (data ?? []).map(mapArtwork);
 }
 
+/** Titles of the given artworks that are currently published, keyed by slug. */
+export async function listPublishedTitles(supabase: SupabaseClient, slugs: string[]): Promise<Map<string, string>> {
+  const { data, error } = await supabase
+    .from('artworks')
+    .select('slug,title')
+    .eq('status', 'published')
+    .in('slug', slugs);
+  if (error) throw error;
+  return new Map((data ?? []).map((a) => [a.slug, a.title]));
+}
+
 /** Active categories, in display order. */
 export async function listCategories(supabase: SupabaseClient): Promise<Category[]> {
   const { data, error } = await supabase

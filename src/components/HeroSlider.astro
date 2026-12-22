@@ -1,0 +1,177 @@
+---
+/**
+ * Homepage hero: paintings slide across the full width behind the headline.
+ *
+ * The photos are about 414px square, so each painting is shown sharp at no more
+ * than its real size, over a blurred copy of itself that fills the banner.
+ */
+export interface HeroSlide {
+  slug: string;
+  title: string;
+  image: string;
+}
+interface Props { slides: HeroSlide[] }
+const { slides } = Astro.props;
+const many = slides.length > 1;
+// A copy of the first slide sits at the end so the loop always moves forwards.
+const track = many ? [...slides, slides[0]] : slides;
+---
+<section class="hero" aria-label="Featured paintings" data-hero>
+  <div class="track" data-track>
+    {track.map((s, i) => {
+      const copy = i >= slides.length;
+      return (
+        <div class="slide" aria-hidden={copy ? 'true' : undefined} inert={copy}>
+          <img class="backdrop" src={s.image} alt="" decoding="async" />
+          <div class="container stage">
+            <a class="painting" href={`/shop/${s.slug}`}>
+              <img src={s.image} alt={`${s.title}, abstract acrylic painting`} width="414" height="414" fetchpriority={i === 0 ? 'high' : undefined} />
+              <span class="caption">{s.title} <span aria-hidden="true">→</span></span>
+            </a>
+          </div>
+        </div>
+      );
+    })}
+  </div>
+
+  <div class="container copy">
+    <div class="copy-inner">
+      <p class="eyebrow">Original acrylic paintings · Fine-art prints</p>
+      <h1>Bold, layered abstract art, painted by hand in the UK.</h1>
+      <p class="lead">Every piece is a one-off original. Most are also available as giclée prints in a choice of sizes.</p>
+      <div class="actions">
+        <a class="btn primary" href="/shop">Shop the collection</a>
+        <a class="btn btn-outline secondary" href="/contact">Commission a piece</a>
+      </div>
+      {many && (
+        <div class="controls" data-controls hidden>
+          <button type="button" data-prev aria-label="Previous painting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
+          {slides.map((s, i) => (
+            <button type="button" class="dot" data-dot={i} aria-label={`Show ${s.title}`} aria-current={i === 0 ? 'true' : undefined}></button>
+          ))}
+          <button type="button" data-next aria-label="Next painting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
+          <button type="button" data-toggle aria-label="Pause slideshow">
+            <svg class="pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
+            <svg class="play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>
+          </button>
+        </div>
+      )}
+    </div>
+  </div>
+</section>
+
+<script>
+  const INTERVAL = 6000;
+
+  document.querySelectorAll<HTMLElement>('[data-hero]').forEach((hero) => {
+    const track = hero.querySelector<HTMLElement>('[data-track]')!;
+    const controls = hero.querySelector<HTMLElement>('[data-controls]');
+    if (!controls) return;
+    const dots = [...controls.querySelectorAll<HTMLButtonElement>('[data-dot]')];
+    const toggle = controls.querySelector<HTMLButtonElement>('[data-toggle]')!;
+    const count = dots.length;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    let playing = !reduced.matches;
+    let hovered = false;
+    let timer: number | undefined;
+    let settle: number | undefined;
+
+    const position = () => Math.round(track.scrollLeft / track.clientWidth);
+    const jump = (i: number) => track.scrollTo({ left: i * track.clientWidth, behavior: 'instant' });
+    const slide = (i: number) =>
+      track.scrollTo({ left: i * track.clientWidth, behavior: reduced.matches ? 'instant' : 'smooth' });
+
+    const next = () => {
+      if (position() >= count) jump(0);
+      slide(position() + 1);
+    };
+    const prev = () => {
+      if (position() === 0) jump(count);
+      slide(position() - 1);
+    };
+
+    const schedule = () => {
+      clearTimeout(timer);
+      if (!playing || hovered || document.hidden || hero.querySelector(':focus-visible')) return;
+      timer = window.setTimeout(() => { next(); schedule(); }, INTERVAL);
+    };
+    const render = () => {
+      toggle.classList.toggle('is-paused', !playing);
+      toggle.setAttribute('aria-label', playing ? 'Pause slideshow' : 'Play slideshow');
+    };
+
+    track.addEventListener('scroll', () => {
+      const current = position() % count;
+      dots.forEach((d, i) => (i === current ? d.setAttribute('aria-current', 'true') : d.removeAttribute('aria-current')));
+      schedule();
+      // Once the copy of the first slide has settled, swap to the real one unseen.
+      clearTimeout(settle);
+      settle = window.setTimeout(() => {
+        if (track.scrollLeft >= count * track.clientWidth - 1) jump(0);
+      }, 150);
+    }, { passive: true });
+
+    controls.querySelector('[data-next]')!.addEventListener('click', next);
+    controls.querySelector('[data-prev]')!.addEventListener('click', prev);
+    dots.forEach((d, i) => d.addEventListener('click', () => slide(i)));
+    toggle.addEventListener('click', () => { playing = !playing; render(); schedule(); });
+
+    hero.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { hovered = true; schedule(); } });
+    hero.addEventListener('pointerleave', () => { hovered = false; schedule(); });
+    hero.addEventListener('focusin', schedule);
+    hero.addEventListener('focusout', () => setTimeout(schedule));
+    document.addEventListener('visibilitychange', schedule);
+
+    controls.hidden = false;
+    render();
+    schedule();
+  });
+</script>
+
+<style>
+  .hero { position: relative; display: grid; background: #0d1330; color: var(--white); overflow: hidden; }
+  .track, .copy { grid-area: 1 / 1; }
+  .track { display: flex; min-width: 0; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .track::-webkit-scrollbar { display: none; }
+  .slide { position: relative; flex: 0 0 100%; min-width: 0; overflow: hidden; scroll-snap-align: start; scroll-snap-stop: always; display: grid; align-items: center; }
+  .backdrop { position: absolute; inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); max-width: none; object-fit: cover; filter: blur(14px); }
+  .slide::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(10, 14, 38, 0.88) 0%, rgba(10, 14, 38, 0.74) 45%, rgba(10, 14, 38, 0.2) 100%); }
+  .stage { position: relative; z-index: 1; width: 100%; display: flex; justify-content: flex-end; padding-top: 4rem; padding-bottom: 4rem; }
+  .painting { display: block; width: min(414px, 38vw); text-decoration: none; }
+  .painting img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); }
+  .caption { display: inline-block; margin-top: 1rem; padding: 0.3rem 0.8rem; border-radius: var(--radius); background: rgba(10, 14, 38, 0.72); font-size: 0.9rem; }
+  .painting:hover .caption { text-decoration: underline; }
+  .copy { position: relative; z-index: 2; width: 100%; align-self: center; pointer-events: none; }
+  .copy-inner { max-width: min(600px, 50%); }
+  .copy-inner a, .controls { pointer-events: auto; }
+  .eyebrow { color: rgba(255, 255, 255, 0.8); }
+  .lead { font-size: 1.15rem; color: rgba(255, 255, 255, 0.88); margin: 0; }
+  .actions { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 2rem; }
+  .primary { background: var(--white); border-color: var(--white); color: var(--ink); }
+  .primary:hover { background: var(--accent); border-color: var(--accent); color: var(--white); }
+  .secondary { border-color: rgba(255, 255, 255, 0.7); color: var(--white); }
+  .secondary:hover { background: var(--white); border-color: var(--white); color: var(--ink); }
+  .controls { display: flex; align-items: center; gap: 0.25rem; margin: 2rem 0 0 -0.6rem; }
+  .controls[hidden] { display: none; }
+  .controls button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; border-radius: 999px; }
+  .controls button:hover { background: rgba(255, 255, 255, 0.15); }
+  .controls button:focus-visible, .hero a:focus-visible { outline: 2px solid var(--white); outline-offset: 2px; }
+  .controls svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .controls .dot { width: 28px; }
+  .dot::before { content: ''; width: 9px; height: 9px; border-radius: 999px; border: 1.5px solid currentColor; }
+  .dot[aria-current]::before { background: currentColor; }
+  .play, .is-paused .pause { display: none; }
+  .is-paused .play { display: block; }
+
+  /* Phones: the painting slides across the top, with the words underneath. */
+  @media (max-width: 760px) {
+    .copy { grid-area: 2 / 1; padding-top: 0.75rem; padding-bottom: 2.5rem; }
+    .copy-inner { max-width: none; display: flex; flex-direction: column; }
+    .slide::after { background: rgba(10, 14, 38, 0.35); }
+    .stage { justify-content: center; padding-top: 2rem; padding-bottom: 1.5rem; }
+    .painting { width: min(414px, 74vw); text-align: center; }
+    .lead { font-size: 1.05rem; }
+    .controls { order: -1; align-self: center; margin: 0 0 1.25rem; }
+  }
+</style>

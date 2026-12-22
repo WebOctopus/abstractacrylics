@@ -1,9 +1,18 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import ArtworkCard from '../components/ArtworkCard.astro';
+import HeroSlider, { type HeroSlide } from '../components/HeroSlider.astro';
 import { createPublicClient, isSupabaseConfigured } from '../lib/supabase';
-import { listArtworks, type Artwork } from '../lib/catalogue';
+import { listArtworks, listPublishedTitles, type Artwork } from '../lib/catalogue';
 
+// The paintings in the sliding banner, in order. Swap a line to change one.
+const HERO: HeroSlide[] = [
+  { slug: 'blue-and-gold-waves', title: 'Blue and Gold Waves', image: '/artworks/blue-and-gold-waves/01.jpg' },
+  { slug: 'sunset-over-the-sea', title: 'Sunset Over the Sea', image: '/artworks/sunset-over-the-sea/01.jpg' },
+  { slug: 'teal-and-gold-blocks', title: 'Teal and Gold Blocks', image: '/artworks/teal-and-gold-blocks/01.jpg' },
+];
+
+let heroSlides = HERO;
 let featured: Artwork[] = [];
 if (isSupabaseConfigured()) {
   try {
@@ -13,20 +22,20 @@ if (isSupabaseConfigured()) {
     console.error('Home: could not load artworks', e);
   }
 }
+if (isSupabaseConfigured()) {
+  try {
+    // Use current titles, and drop any painting that has been unpublished so its link can't break.
+    const titles = await listPublishedTitles(createPublicClient(), HERO.map((h) => h.slug));
+    const live = HERO.filter((h) => titles.has(h.slug)).map((h) => ({ ...h, title: titles.get(h.slug)! }));
+    if (live.length) heroSlides = live;
+  } catch (e) {
+    console.error('Home: could not check hero paintings', e);
+  }
+}
 Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=300, stale-while-revalidate=600');
 ---
 <Layout title="Abstract Acrylics | Original abstract paintings and prints">
-  <section class="hero">
-    <div class="container hero-inner">
-      <p class="eyebrow">Original acrylic paintings · Fine-art prints</p>
-      <h1>Bold, layered abstract art, painted by hand in the UK.</h1>
-      <p class="lead muted">Every piece is a one-off original. Most are also available as giclée prints in a choice of sizes.</p>
-      <div class="actions">
-        <a class="btn" href="/shop">Shop the collection</a>
-        <a class="btn btn-outline" href="/contact">Commission a piece</a>
-      </div>
-    </div>
-  </section>
+  <HeroSlider slides={heroSlides} />
 
   <section class="section">
     <div class="container">
@@ -55,12 +64,6 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=300, st
   </section>
 </Layout>
 <style>
-  .hero { padding: 6rem 0 4rem; background:
-      radial-gradient(circle at 85% 20%, rgba(214,69,43,0.18), transparent 40%),
-      radial-gradient(circle at 70% 80%, rgba(242,193,78,0.25), transparent 45%); }
-  .hero-inner { max-width: 820px; margin-left: max(1.25rem, calc((100% - var(--max)) / 2 + 1.25rem)); }
-  .lead { font-size: 1.15rem; max-width: 36rem; }
-  .actions { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 2rem; }
   .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 2rem; }
   .head a { text-decoration: none; }
   .band { background: var(--white); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
