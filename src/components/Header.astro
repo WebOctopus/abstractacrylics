@@ -10,8 +10,8 @@ const links = [
   <div class="container bar">
     <a href="/" class="logo">
       <picture>
-        <source media="(max-width: 700px)" srcset="/brand/logo-stacked.svg" width="261" height="132" />
-        <img src="/brand/logo.svg" alt="Abstract Acrylics" width="501" height="69" />
+        <source media="(max-width: 840px)" srcset="/brand/logo-stacked.svg" width="275" height="180" />
+        <img src="/brand/logo.svg" alt="Abstract Acrylics by Jamie Scott" width="742" height="70" />
       </picture>
     </a>
     <nav aria-label="Main">
@@ -33,8 +33,8 @@ const links = [
   .bar { display: flex; align-items: center; justify-content: space-between; height: 72px; gap: 1rem; }
   .logo { flex-shrink: 0; }
   .logo img { height: 40px; width: auto; }
-  @media (max-width: 700px) { .logo img { height: 54px; } }
-  @media (max-width: 360px) { .logo img { height: 46px; } }
+  @media (max-width: 840px) { .logo img { height: 64px; } }
+  @media (max-width: 360px) { .logo img { height: 55px; } }
   nav { display: flex; gap: 1.5rem; align-items: center; font-size: 0.95rem; }
   nav a { text-decoration: none; }
   nav a[aria-current='page'], nav a:hover { color: var(--accent); }
