@@ -1,16 +1,34 @@
 ---
 import Layout from '../../layouts/Layout.astro';
+import ArtworkCard from '../../components/ArtworkCard.astro';
+import SizeGuide from '../../components/SizeGuide.astro';
 import { createPublicClient, isSupabaseConfigured } from '../../lib/supabase';
-import { getArtworkBySlug, isOriginalAvailable, type Artwork } from '../../lib/catalogue';
-import { formatPence, formatSize } from '../../lib/format';
+import { getArtworkBySlug, isOriginalAvailable, listArtworks, type Artwork } from '../../lib/catalogue';
+import { formatPence, formatSizeBoth, orientation } from '../../lib/format';
+import { descriptionFor, parseDescription, summarise } from '../../lib/painting-copy';
+import { quoteShipping, type ShippingQuote } from '../../lib/pricing';
 
 const { slug } = Astro.params;
 let artwork: Artwork | null = null;
+let others: Artwork[] = [];
+let delivery: ShippingQuote | null = null;
 if (isSupabaseConfigured() && slug) {
+  const client = createPublicClient();
   try {
-    artwork = await getArtworkBySlug(createPublicClient(), slug);
+    artwork = await getArtworkBySlug(client, slug);
   } catch (e) {
     console.error('Product: could not load artwork', e);
+  }
+  if (artwork) {
+    // Extras: the page still works if either of these fails.
+    const [list, quote] = await Promise.allSettled([
+      listArtworks(client),
+      quoteShipping(client, [{ kind: 'original', quantity: 1 }], 'uk'),
+    ]);
+    if (list.status === 'fulfilled') others = list.value;
+    else console.error('Product: could not load other paintings', list.reason);
+    if (quote.status === 'fulfilled') delivery = quote.value;
+    else console.error('Product: could not load delivery price', quote.reason);
   }
 }
 if (!artwork) {
@@ -18,12 +36,40 @@ if (!artwork) {
 }
 const a = artwork;
 const originalAvailable = isOriginalAvailable(a);
-const hasOriginalPrice = a.original_price_pence != null;
-const size = formatSize(a.width_cm, a.height_cm, a.depth_cm);
+const sold = a.original_status === 'sold';
 const main = a.images[0];
+const copy = parseDescription(descriptionFor(a));
+const [lead, ...story] = copy.paragraphs;
+const askUrl = `/contact?artwork=${encodeURIComponent(a.title)}`;
+
+const size = formatSizeBoth(a.width_cm, a.height_cm);
+const hasSize = Boolean(a.width_cm && a.height_cm);
+const specs = [
+  ['Artist', 'Jamie Scott'],
+  ['Type', 'Original painting, one of a kind'],
+  ['Medium', a.medium],
+  ['Style', copy.style],
+  ['Colours', copy.colours],
+  ['Shape', orientation(a.width_cm, a.height_cm)],
+  ['Depth', hasSize && a.depth_cm ? `${a.depth_cm} cm` : null],
+  ['Year', a.year],
+].filter(([, value]) => value);
+
+const days = delivery?.minDays != null && delivery.maxDays != null ? `${delivery.minDays} to ${delivery.maxDays} working days` : '';
+// Paintings that can be bought now, starting with those that share the most colours with this one.
+const words = (t: string | null) => new Set((t ?? '').toLowerCase().match(/[a-z]{3,}/g) ?? []);
+const mine = words(copy.colours);
+const shared = (o: Artwork) => [...words(parseDescription(descriptionFor(o)).colours)].filter((w) => mine.has(w)).length;
+const suggestions = others
+  .filter((o) => o.id !== a.id && isOriginalAvailable(o))
+  .map((o) => ({ o, score: shared(o) }))
+  .sort((x, y) => y.score - x.score)
+  .slice(0, 4)
+  .map(({ o }) => o);
+
 Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
 ---
-<Layout title={a.title} description={a.description?.slice(0, 155) ?? `${a.title}, an original abstract acrylic painting.`} image={main?.url}>
+<Layout title={a.title} description={lead ? summarise(lead) : `${a.title}, an original abstract acrylic painting.`} image={main?.url}>
   <section class="section">
     <div class="container product">
       <div class="gallery">
@@ -32,36 +78,46 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, sta
           : <div class="main placeholder" aria-hidden="true"></div>}
         {a.images.length > 1 && (
           <div class="thumbs">
-            {a.images.map((img) => img.url && (
-              <button type="button" data-thumb={img.url} data-alt={img.alt ?? a.title}>
+            {a.images.map((img, i) => img.url && (
+              <button type="button" data-thumb={img.url} data-alt={img.alt ?? a.title} aria-label={`Show photo ${i + 1} of ${a.images.length}`} aria-pressed={i === 0 ? 'true' : 'false'}>
                 <img src={img.url} alt="" loading="lazy" />
               </button>
             ))}
           </div>
         )}
+        <p class="photo-note muted">Room pictures are mock-ups to help you imagine the painting in a space.{hasSize && ' Go by the measurements for size, not the pictures.'}</p>
       </div>
 
       <div class="details">
         <a class="back" href="/shop">← Back to the shop</a>
         <h1>{a.title}</h1>
-        <p class="muted">{[a.medium, size, a.year].filter(Boolean).join(' · ')}</p>
-        {a.description && <div class="description">{a.description.split(/\n{2,}/).map((p) => <p>{p}</p>)}</div>}
+        <p class="muted byline">{['Original painting by Jamie Scott', size].filter(Boolean).join(' · ')}</p>
 
         <div class="buy" data-artwork-id={a.id}>
-          {hasOriginalPrice && (
+          {originalAvailable && (
             <div class="option">
-              <div>
-                <h2>The original</h2>
-                <p class="muted">One-of-a-kind, signed by the artist. {size && `${size}.`}</p>
-              </div>
-              {originalAvailable ? (
-                <>
-                  <p class="price">{formatPence(a.original_price_pence)}</p>
-                  <button class="btn" type="button" data-add-original>Add original to basket</button>
-                </>
-              ) : (
-                <p class="badge sold">{a.original_status === 'sold' ? 'Sold' : a.original_status === 'reserved' ? 'Reserved' : 'Not for sale'}</p>
-              )}
+              <p class="price">{formatPence(a.original_price_pence)}</p>
+              {delivery && <p class="muted small">Plus {formatPence(delivery.amountPence)} UK delivery{days && `, usually ${days}`}</p>}
+              <button class="btn" type="button" data-add-original>Add to basket</button>
+              <p class="small">There is only one. When it's gone, it's gone.</p>
+            </div>
+          )}
+
+          {sold && (
+            <div class="option">
+              <p><span class="badge sold">Sold</span></p>
+              <h2>This one has found its home</h2>
+              <p>I can't repeat it, but I can make you something new in the same colours.</p>
+              <a class="btn" href={askUrl}>Ask about a similar painting</a>
+            </div>
+          )}
+
+          {!originalAvailable && !sold && (
+            <div class="option">
+              {a.original_status === 'reserved'
+                ? <p><span class="badge sold">Reserved</span></p>
+                : <p>The original isn't for sale online at the moment.</p>}
+              <a class="btn btn-outline" href={askUrl}>Ask about this painting</a>
             </div>
           )}
 
@@ -80,17 +136,87 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, sta
               <button class="btn" type="button" data-add-print>Add print to basket</button>
             </div>
           )}
-
-          {!hasOriginalPrice && a.prints.length === 0 && (
-            <p class="notice">This piece isn't for sale online. <a href={`/contact?artwork=${encodeURIComponent(a.title)}`}>Ask about it</a>.</p>
-          )}
           <p class="added" role="status" aria-live="polite" data-added></p>
         </div>
 
-        <p class="ask"><a href={`/contact?artwork=${encodeURIComponent(a.title)}`}>Questions about this piece? Get in touch.</a></p>
+        {lead && (
+          <section class="block">
+            <h2>About this painting</h2>
+            <p class="lead">{lead}</p>
+            {story.map((p) => <p>{p}</p>)}
+          </section>
+        )}
+
+        {!sold && copy.highlights.length > 0 && (
+          <section class="block">
+            <h2>Why you'll love it</h2>
+            <ul class="ticks">{copy.highlights.map((h) => <li>{h}</li>)}</ul>
+          </section>
+        )}
+
+        <section class="block">
+          <h2>Size and details</h2>
+          <dl class="specs">
+            {(size || !sold) && (
+              <div>
+                <dt>Size</dt>
+                <dd>{size || <a href={askUrl}>Ask me for the exact size</a>}{size && <span class="muted"> width x height</span>}</dd>
+              </div>
+            )}
+            {specs.map(([name, value]) => <div><dt>{name}</dt><dd>{value}</dd></div>)}
+          </dl>
+          {a.width_cm && a.height_cm && <SizeGuide widthCm={a.width_cm} heightCm={a.height_cm} title={a.title} />}
+        </section>
+
+        <section class="accordions">
+          {originalAvailable && (
+            <details>
+              <summary>Delivery and returns</summary>
+              {delivery && <p>UK delivery is {formatPence(delivery.amountPence)} including packaging{days && `, and usually takes ${days}`}. Your painting is wrapped, boxed and sent with tracking.</p>}
+              <p>Not right for your space? Tell me within 14 days of it arriving. <a href="/delivery">See delivery prices and returns</a>, including Europe and worldwide.</p>
+            </details>
+          )}
+          <details>
+            <summary>Looking after your painting</summary>
+            <p>Hang it indoors, away from direct sunlight, radiators and damp. Dust it gently with a soft, dry cloth, and keep water and cleaning sprays off the paint. Hold it by the edges when you move it.</p>
+          </details>
+          {!sold && (
+            <details>
+              <summary>Is this a print?</summary>
+              <p>{a.prints.length > 0 ? 'The original is painted by hand, and there is only one. Prints are sold separately and are always labelled as prints.' : 'No. This is the original, painted by hand, and there is only one.'}</p>
+            </details>
+          )}
+          <details>
+            <summary>Can I have one in different colours or another size?</summary>
+            <p>Yes, as a commission. Tell me the size, the colours and the room it's for, and I'll reply with ideas and a price. <a href={askUrl}>Start a conversation</a>.</p>
+          </details>
+        </section>
+
+        {!sold && <p class="ask"><a href={askUrl}>Questions about this painting? Ask me.</a></p>}
       </div>
     </div>
   </section>
+
+  <section class="why">
+    <div class="container">
+      <h2>Why buy direct from the artist</h2>
+      <ul>
+        <li><h3>Affordable originals</h3><p>There's no gallery or marketplace commission built into the price.</p></li>
+        <li><h3>You talk to me</h3><p>Ask about a painting, a colour or a size, and I'll answer you myself.</p></li>
+        <li><h3>One of a kind</h3><p>Every painting is made by hand and can never be repeated, even by me.</p></li>
+        <li><h3>Tracked delivery</h3><p>Follow your painting from my studio to your door.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  {suggestions.length > 0 && (
+    <section class="section">
+      <div class="container">
+        <h2>{sold ? 'Paintings you can buy now' : 'You might also like'}</h2>
+        <div class="more">{suggestions.map((o) => <ArtworkCard artwork={o} />)}</div>
+      </div>
+    </section>
+  )}
 </Layout>
 
 <script>
@@ -123,26 +249,52 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, sta
       if (!mainImg) return;
       mainImg.src = b.dataset.thumb ?? mainImg.src;
       mainImg.alt = b.dataset.alt ?? mainImg.alt;
+      document.querySelectorAll('[data-thumb]').forEach((t) => t.setAttribute('aria-pressed', String(t === b)));
     }),
   );
 </script>
 
 <style>
-  .product { display: grid; gap: 3rem; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: start; }
-  @media (max-width: 860px) { .product { grid-template-columns: 1fr; } }
+  .product { display: grid; gap: 3rem; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
+  @media (min-width: 861px) { .gallery { position: sticky; top: 1.5rem; } }
+  @media (max-width: 860px) { .product { grid-template-columns: minmax(0, 1fr); gap: 2rem; } }
   .main { width: 100%; background: var(--white); border: 1px solid var(--line); }
   .placeholder { aspect-ratio: 4 / 5; background: linear-gradient(135deg, #f2c14e 0 30%, #d6452b 30% 55%, #1f3a5f 55% 100%); opacity: 0.25; }
   .thumbs { display: flex; gap: 0.6rem; margin-top: 0.8rem; flex-wrap: wrap; }
   .thumbs button { padding: 0; border: 1px solid var(--line); background: none; cursor: pointer; width: 80px; height: 80px; }
+  .thumbs button[aria-pressed='true'] { outline: 2px solid var(--ink); outline-offset: 1px; }
   .thumbs img { width: 100%; height: 100%; object-fit: cover; }
+  .photo-note { font-size: 0.85rem; margin: 0.9rem 0 0; }
   .back { text-decoration: none; font-size: 0.9rem; color: var(--muted); }
-  .details h1 { margin-top: 0.75rem; }
-  .description { margin: 1.5rem 0; }
-  .buy { display: grid; gap: 1.25rem; margin-top: 2rem; }
+  .details h1 { margin: 0.75rem 0 0.4rem; }
+  .byline { margin: 0; }
+  .buy { display: grid; gap: 1.25rem; margin-top: 1.5rem; }
   .option { display: grid; gap: 0.7rem; padding: 1.5rem; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
   .option h2 { font-size: 1.35rem; margin: 0; }
   .option p { margin: 0; }
-  .price { font-size: 1.5rem; font-weight: 600; }
-  .added { min-height: 1.5rem; margin: 0; }
-  .ask { margin-top: 2rem; }
+  .price { font-size: 1.75rem; font-weight: 600; line-height: 1.2; }
+  .small { font-size: 0.9rem; }
+  .added { margin: 0; }
+  .block { margin-top: 1.75rem; }
+  .block h2 { font-size: 1.5rem; margin-bottom: 0.6rem; }
+  .block p { margin: 0 0 0.9rem; }
+  .lead { font-size: 1.1rem; }
+  .ticks { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+  .ticks li { padding-left: 1.7rem; position: relative; }
+  .ticks li::before { content: '✓'; position: absolute; left: 0; color: var(--accent); font-weight: 600; }
+  .specs { margin: 0; border-top: 1px solid var(--line); }
+  .specs div { display: grid; grid-template-columns: 7rem 1fr; gap: 1rem; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+  .specs dt { font-weight: 600; }
+  .specs dd { margin: 0; }
+  .accordions { margin-top: 2rem; border-top: 1px solid var(--line); }
+  .accordions details { border-bottom: 1px solid var(--line); }
+  .accordions summary { cursor: pointer; font-weight: 600; padding: 0.9rem 0; }
+  .accordions p { margin: 0 0 1rem; }
+  .ask { margin-top: 1.5rem; }
+  .why { background: var(--white); border-block: 1px solid var(--line); padding: 3rem 0; }
+  .why ul { list-style: none; margin: 1.5rem 0 0; padding: 0; display: grid; gap: 1.5rem 2rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .why h3 { font-size: 1.15rem; margin: 0 0 0.3rem; }
+  .why p { margin: 0; }
+  .more { display: grid; gap: 1.5rem; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 1.5rem; }
+  @media (max-width: 860px) { .more { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 1rem; } }
 </style>

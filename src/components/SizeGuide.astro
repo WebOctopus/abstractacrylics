@@ -1,0 +1,31 @@
+---
+/** To-scale drawing of a painting above a two metre sofa. Needs real dimensions. */
+interface Props { widthCm: number; heightCm: number; title: string }
+const { widthCm: w, heightCm: h, title } = Astro.props;
+// 1 unit = 1 cm. The sofa is 200 wide and 80 high; the painting hangs 20 above it.
+const viewW = Math.max(260, w + 40);
+const viewH = 20 + h + 20 + 80 + 10;
+const cx = viewW / 2;
+const sofaTop = viewH - 90;
+---
+<figure class="size-guide">
+  <svg viewBox={`0 0 ${viewW} ${viewH}`} role="img" aria-label={`${title}, ${w} by ${h} cm, drawn to scale above a two metre wide sofa`}>
+    <rect class="art" x={cx - w / 2} y={sofaTop - 20 - h} width={w} height={h} />
+    <g class="sofa">
+      <rect x={cx - 88} y={sofaTop} width="176" height="50" rx="8" />
+      <rect x={cx - 100} y={sofaTop + 22} width="24" height="50" rx="8" />
+      <rect x={cx + 76} y={sofaTop + 22} width="24" height="50" rx="8" />
+      <rect x={cx - 80} y={sofaTop + 40} width="160" height="30" rx="4" />
+    </g>
+    <line x1="0" x2={viewW} y1={viewH - 10} y2={viewH - 10} />
+  </svg>
+  <figcaption class="muted">Drawn to scale above a sofa 2 metres wide.</figcaption>
+</figure>
+<style>
+  .size-guide { margin: 1rem 0 0; }
+  svg { display: block; width: 100%; max-height: 260px; background: var(--paper); border: 1px solid var(--line); }
+  .art { fill: var(--accent); }
+  .sofa rect { fill: #d9d4cb; stroke: var(--paper); stroke-width: 1.5; }
+  line { stroke: #bdb7ac; stroke-width: 1; }
+  figcaption { font-size: 0.85rem; margin-top: 0.4rem; }
+</style>

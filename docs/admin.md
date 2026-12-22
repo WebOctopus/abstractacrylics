@@ -15,6 +15,18 @@ The shop admin lives at `/admin` (e.g. https://abstractacrylics.co.uk/admin).
 | `/admin/shipping` | Shipping rates per region (UK / Europe / world) and type (original / print): first item, each extra item, packaging, delivery days |
 | `/admin/orders` | Orders list and detail: status, tracking number, private notes, needs-review flag |
 
+## What the product page shows
+
+The painting page (`/shop/<web address>`) is built from the artwork's details:
+
+- **Size:** fill in width and height in cm. The page adds inches, the shape (portrait, landscape or
+  square) and a to-scale drawing above a sofa. Until then it says "Ask me for the exact size".
+- **Description:** plain text. Blank line = new paragraph. Lines starting `- ` become the
+  "Why you'll love it" list (hidden once sold). `Colours:` and `Style:` lines go in the details table.
+- A painting with no saved description shows starter wording from `src/data/starter-copy.ts`.
+  Anything saved in the admin replaces it.
+- **Delivery price** comes from the UK rate for originals in `/admin/shipping`.
+
 ## How access works
 
 - Sign in with a Supabase Auth email and password.
