@@ -1,4 +1,5 @@
 /** Rooms for the "See it in your home" preview. Pictures come from scripts/rooms/render.py. */
+import { parseCrop } from './crop';
 import { FILLED_IN_PHOTOS, FLAT_PHOTOS } from '../data/flat-photos';
 
 /** What the pictures show, measured at the wall in cm. Must match FRAME_* in render.py. */
@@ -72,12 +73,19 @@ export function hang(paintings: WallSize[], room: Pick<Room, 'clear'>) {
 }
 
 /**
- * The photo to hang. Imported paintings use their prepared crop. For photos uploaded in the admin
- * it is the first photo, which the page only uses once it has checked that the photo is the same
- * shape as the painting (a photo of a room is not).
+ * The photo to hang. A first photo cropped to the painting's shape in the admin comes first. Imported
+ * paintings otherwise use their prepared crop. For photos uploaded in the admin without cropping it is
+ * the first photo, which the page only uses once it has checked that the photo is the same shape as
+ * the painting (a photo of a room is not).
  */
-export function flatPhoto(slug: string, firstImage?: { storage_path: string; url: string | null }): FlatPhoto | null {
-  if (firstImage?.url && !firstImage.storage_path.startsWith('/')) return { url: firstImage.url, checkShape: true, filledIn: false };
+export function flatPhoto(
+  { slug, width_cm, height_cm }: { slug: string; width_cm: number | null; height_cm: number | null },
+  firstImage?: { storage_path: string; url: string | null },
+): FlatPhoto | null {
+  const crop = firstImage?.url ? parseCrop(firstImage.storage_path) : null;
+  if (crop) {
+    if (width_cm && height_cm && sameShape(crop.width / crop.height, width_cm, height_cm)) return { url: firstImage!.url!, checkShape: false, filledIn: false };
+  } else if (firstImage?.url && !firstImage.storage_path.startsWith('/')) return { url: firstImage.url, checkShape: true, filledIn: false };
   if (FLAT_PHOTOS.has(slug)) return { url: `/artworks/${slug}/flat.jpg`, checkShape: false, filledIn: false };
   if (FILLED_IN_PHOTOS.has(slug)) return { url: `/artworks/${slug}/room.jpg`, checkShape: false, filledIn: true };
   return null;

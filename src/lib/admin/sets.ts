@@ -50,7 +50,7 @@ type RoomArtwork = Pick<Artwork, 'slug' | 'title' | 'width_cm' | 'height_cm'> & 
 export function roomProblem(artworks: RoomArtwork[]): string | null {
   const noSize = artworks.filter((a) => !a.width_cm || !a.height_cm);
   if (noSize.length) return `add a width and height for ${noSize.map((a) => a.title).join(' and ')}`;
-  const noPhoto = artworks.filter((a) => !flatPhoto(a.slug, a.images[0]));
+  const noPhoto = artworks.filter((a) => !flatPhoto(a, a.images[0]));
   if (noPhoto.length) return `make a straight-on photo, cropped to the painting's edges, the first photo of ${noPhoto.map((a) => a.title).join(' and ')}`;
   if (!fitsWall(artworks.map((a) => ({ widthCm: a.width_cm!, heightCm: a.height_cm! })))) return 'the paintings are too wide to fit side by side on the wall in the picture';
   return null;

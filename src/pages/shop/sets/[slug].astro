@@ -47,7 +47,7 @@ const days = delivery?.minDays != null && delivery.maxDays != null ? `${delivery
 
 // The room preview needs a real size and a photo of just the painting, for every painting.
 const hung = set.artworks.flatMap((a) => {
-  const photo = a.width_cm && a.height_cm ? flatPhoto(a.slug, a.images[0]) : null;
+  const photo = a.width_cm && a.height_cm ? flatPhoto(a, a.images[0]) : null;
   return photo ? [{ photo: photo.url, checkShape: photo.checkShape, filledIn: photo.filledIn, widthCm: a.width_cm!, heightCm: a.height_cm!, depthCm: a.onPaper ? PAPER_DEPTH : a.depth_cm }] : [];
 });
 const showRoom = hung.length === set.artworks.length && fitsWall(hung);

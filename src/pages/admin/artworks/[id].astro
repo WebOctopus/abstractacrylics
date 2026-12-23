@@ -1,14 +1,16 @@
 ---
 import { roomProblem } from '../../../lib/admin/sets';
 import { isPaperCategory } from '../../../lib/paper';
+import { bucketFiles, originalOf, parseCrop } from '../../../lib/crop';
 import { flatPhoto } from '../../../lib/rooms';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
+import CropDialog from '../../../components/admin/CropDialog.astro';
 import ArtworkFields from '../../../components/admin/ArtworkFields.astro';
 import { requireAdmin } from '../../../lib/admin/auth';
 import { parseArtwork, dbMessage } from '../../../lib/admin/artworks';
 import { diffLinks, isUuid } from '../../../lib/admin/bulk';
 import { str, optInt, poundsToPence, penceToPounds, formatGBP, withMsg } from '../../../lib/admin/form';
-import { IMAGE_BUCKET, imageUrl, isBucketPath, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../../lib/supabase';
+import { IMAGE_BUCKET, imageUrl, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../../lib/supabase';
 export const prerender = false;
 
 const auth = await requireAdmin(Astro);
@@ -96,6 +98,24 @@ if (Astro.request.method === 'POST') {
     if (!errors.length) return Astro.redirect(withMsg(here, 'saved', 'Photos updated.') + '#photos', 303);
   }
 
+  // Swap a photo for a cropped copy of the same original, or go back to the original.
+  if (action === 'crop_image' || action === 'uncrop_image') {
+    const { data: img } = await supabase.from('artwork_images').select('id, storage_path')
+      .eq('id', str(fd, 'image_id')).eq('artwork_id', id).maybeSingle();
+    const next = action === 'crop_image' ? str(fd, 'storage_path') : img && originalOf(img.storage_path);
+    const valid = img && next && (action === 'uncrop_image'
+      || (next.startsWith(folder) && !next.includes('..') && next.length < 300 && parseCrop(next)?.original === originalOf(img.storage_path)));
+    if (!valid) errors = ['That photo could not be cropped. Reload the page and try again.'];
+    else if (next !== img.storage_path) {
+      const { error } = await supabase.from('artwork_images').update({ storage_path: next }).eq('id', img.id);
+      // Either the old crop or the new one is no longer needed. The original always stays.
+      const unused = error ? next : img.storage_path;
+      if (parseCrop(unused)) await supabase.storage.from(IMAGE_BUCKET).remove([unused]);
+      if (error) errors = [dbMessage(error)];
+    }
+    if (!errors.length) return Astro.redirect(withMsg(here, 'saved', action === 'crop_image' ? 'Photo cropped.' : 'Back to the original photo.') + '#photos', 303);
+  }
+
   if (action === 'delete_image') {
     const iid = str(fd, 'image_id');
     const { data: img } = await supabase.from('artwork_images').select('id, storage_path')
@@ -104,7 +124,8 @@ if (Astro.request.method === 'POST') {
       const { error } = await supabase.from('artwork_images').delete().eq('id', img.id);
       if (error) errors = [dbMessage(error)];
       else {
-        if (isBucketPath(img.storage_path)) await supabase.storage.from(IMAGE_BUCKET).remove([img.storage_path]);
+        const files = bucketFiles(img.storage_path);
+        if (files.length) await supabase.storage.from(IMAGE_BUCKET).remove(files);
         return Astro.redirect(withMsg(here, 'saved', 'Photo removed.') + '#photos', 303);
       }
     }
@@ -118,7 +139,7 @@ if (Astro.request.method === 'POST') {
       const { error } = await supabase.from('artworks').delete().eq('id', id);
       if (error) errors = [dbMessage(error)];
       else {
-        const bucketPaths = (imgs ?? []).map((i) => i.storage_path).filter(isBucketPath);
+        const bucketPaths = (imgs ?? []).flatMap((i) => bucketFiles(i.storage_path));
         if (bucketPaths.length) await supabase.storage.from(IMAGE_BUCKET).remove(bucketPaths);
         return Astro.redirect(withMsg('/admin/artworks', 'saved', 'Artwork deleted.'), 303);
       }
@@ -140,7 +161,7 @@ if (!artwork) return Astro.redirect(withMsg('/admin/artworks', 'error', 'Artwork
 const onPaper = (categories ?? []).some((c) => inCat.has(c.id) && isPaperCategory(c.name));
 const firstImage = images?.[0] && { storage_path: images[0].storage_path, url: imageUrl(images[0].storage_path) };
 const room = roomProblem([{ ...artwork, images: firstImage ? [firstImage] : [] }]);
-const roomPhoto = flatPhoto(artwork.slug, firstImage || undefined);
+const roomPhoto = flatPhoto(artwork, firstImage || undefined);
 
 const priceBySize = new Map((prices ?? []).map((p) => [p.print_size_id, p]));
 // Show active sizes, plus any inactive size this artwork already has a row for.
@@ -167,6 +188,8 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
               <input type="hidden" name="image_id" value={img.id} />
               <label>Description (alt text)<input type="text" name={`alt_${img.id}`} value={img.alt ?? ''} /></label>
               <label>Order<input type="number" name={`order_${img.id}`} value={img.sort_order} /></label>
+              {!/^https?:/.test(img.storage_path) && <button class="secondary small" type="button" data-crop={img.id} data-original={originalOf(img.storage_path)} data-main={i === 0 || undefined}>Crop</button>}
+              {parseCrop(img.storage_path) && <button class="secondary small" type="submit" form={`uncrop-${img.id}`}>Undo crop</button>}
               <button class="danger small" type="submit" form={`del-${img.id}`}>Remove</button>
             </div>
           ))}
@@ -175,10 +198,10 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
       </form>
     ) : <p class="muted">No photos yet. The first photo is used as the main image in the shop.</p>}
     <p class="muted">
-      <strong>“See it in your home”:</strong>
+      <strong>“See it in your home”:</strong>{' '}
       {room ? <>not showing. To show it, {room}. Depth isn't needed.</>
-        : roomPhoto?.filledIn ? <>showing, but this painting's photo cuts off the bottom, so that part is filled in. Add a straight-on photo of the whole painting, cropped to its edges, and make it the first photo to replace it.</>
-        : roomPhoto?.checkShape ? <>showing if the first photo is cropped to the painting's edges, so its shape matches the width and height.</>
+        : roomPhoto?.filledIn ? <>showing, but this painting's photo cuts off the bottom, so that part is filled in. To replace it, add a photo of the whole painting, crop it to the painting's edges, and make it the first photo.</>
+        : roomPhoto?.checkShape ? <>showing if the first photo is just the painting. If it isn't, press Crop on that photo.</>
         : <>showing.</>}
     </p>
     {images?.map((img) => (
@@ -187,9 +210,21 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
         <input type="hidden" name="image_id" value={img.id} />
       </form>
     ))}
+    {images?.filter((img) => parseCrop(img.storage_path)).map((img) => (
+      <form id={`uncrop-${img.id}`} method="post" class="hidden">
+        <input type="hidden" name="_action" value="uncrop_image" />
+        <input type="hidden" name="image_id" value={img.id} />
+      </form>
+    ))}
+    <form method="post" class="hidden" id="crop-image">
+      <input type="hidden" name="_action" value="crop_image" />
+      <input type="hidden" name="image_id" />
+      <input type="hidden" name="storage_path" />
+    </form>
+    <CropDialog widthCm={artwork.width_cm} heightCm={artwork.height_cm} />
 
-    <div class="upload" data-url={SUPABASE_URL} data-key={SUPABASE_PUBLISHABLE_KEY} data-bucket={IMAGE_BUCKET} data-folder={folder}>
-      <label for="files">Add photos <span class="hint">(JPG, PNG or WebP; large photos are resized to 2400px before upload)</span></label>
+    <div class="upload" data-url={SUPABASE_URL} data-key={SUPABASE_PUBLISHABLE_KEY} data-bucket={IMAGE_BUCKET} data-folder={folder} data-empty={!images?.length || undefined}>
+      <label for="files">Add photos <span class="hint">(JPG, PNG or WebP; you can crop each one before it uploads, and large photos are resized to 2400px)</span></label>
       <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple />
       <p class="status muted" aria-live="polite"></p>
       <form method="post" class="hidden" id="add-images">
@@ -267,6 +302,8 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
 
 <script>
   import { createBrowserClient } from '@supabase/ssr';
+  import { MAX_SIDE, cropPath } from '../../../lib/crop';
+  import { openCropDialog, type CropResult } from '../../../lib/admin/crop-dialog';
 
   // Paintings on paper have no depth box.
   const categoryForm = document.querySelector<HTMLFormElement>('#categories');
@@ -287,12 +324,11 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
     const status = box.querySelector<HTMLElement>('.status')!;
     const form = document.getElementById('add-images') as HTMLFormElement;
     const supabase = createBrowserClient(url, key);
-    const MAX = 2400;
 
     async function shrink(file: File): Promise<Blob> {
       if (file.size < 1.5 * 1024 * 1024) return file;
       const bmp = await createImageBitmap(file);
-      const scale = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+      const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
       if (scale === 1 && file.size < 4 * 1024 * 1024) return file;
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(bmp.width * scale);
@@ -301,19 +337,80 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
       return await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('resize failed'))), 'image/jpeg', 0.88));
     }
 
+    const send = async (path: string, blob: Blob) => {
+      const { error } = await supabase.storage.from(bucket).upload(path, blob, { contentType: blob.type, cacheControl: '31536000' });
+      if (error) throw error;
+      return path;
+    };
+    const sendCrop = (original: string, crop: CropResult & { kind: 'crop' }) =>
+      send(cropPath(folder, original, crop.size, crypto.randomUUID()), crop.blob);
+
+    // Crop a photo that is already there, always starting from its original.
+    const cropForm = document.getElementById('crop-image') as HTMLFormElement;
+    const cropButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-crop]')];
+    for (const button of cropButtons) {
+      button.addEventListener('click', async () => {
+        const original = button.dataset.original!;
+        cropButtons.forEach((b) => { b.disabled = true; });
+        button.textContent = 'Opening…';
+        try {
+          let photo: Blob;
+          if (original.startsWith('/')) {
+            const res = await fetch(original);
+            if (!res.ok) throw new Error('the photo did not load');
+            photo = await res.blob();
+          } else {
+            const { data, error } = await supabase.storage.from(bucket).download(original);
+            if (error) throw error;
+            photo = data;
+          }
+          const crop = await openCropDialog(photo, { heading: 'Crop photo', main: 'main' in button.dataset });
+          if (crop.kind === 'crop') {
+            button.textContent = 'Saving…';
+            (cropForm.elements.namedItem('storage_path') as HTMLInputElement).value = await sendCrop(original, crop);
+            (cropForm.elements.namedItem('image_id') as HTMLInputElement).value = button.dataset.crop!;
+            cropForm.submit();
+            return;
+          }
+        } catch (err) {
+          status.textContent = `Could not crop that photo: ${(err as Error).message}.`;
+        }
+        cropButtons.forEach((b) => { b.disabled = false; });
+        button.textContent = 'Crop';
+      });
+    }
+
     input.addEventListener('change', async () => {
       const files = [...(input.files ?? [])];
       if (!files.length) return;
+      const crops: (CropResult & { kind: 'crop' } | null)[] = [];
+      for (const [i, file] of files.entries()) {
+        let choice: CropResult;
+        try {
+          choice = await openCropDialog(file, {
+            heading: files.length > 1 ? `Crop photo ${i + 1} of ${files.length}` : 'Crop photo',
+            adding: { more: i < files.length - 1 },
+            main: i === 0 && 'empty' in box.dataset,
+          });
+        } catch {
+          status.textContent = `${file.name} could not be opened. Is it a JPG, PNG or WebP photo?`;
+          input.value = '';
+          return;
+        }
+        if (choice.kind === 'cancel') { input.value = ''; status.textContent = 'Nothing was added.'; return; }
+        if (choice.kind === 'whole-rest') break;
+        crops.push(choice.kind === 'crop' ? choice : null);
+      }
       input.disabled = true;
       let done = 0;
       try {
-        for (const file of files) {
+        for (const [i, file] of files.entries()) {
           status.textContent = `Uploading ${done + 1} of ${files.length}…`;
           const blob = await shrink(file);
           const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/png' ? 'png' : 'webp';
-          const path = `${folder}${crypto.randomUUID()}.${ext}`;
-          const { error } = await supabase.storage.from(bucket).upload(path, blob, { contentType: blob.type, cacheControl: '31536000' });
-          if (error) throw error;
+          let path = await send(`${folder}${crypto.randomUUID()}.${ext}`, blob);
+          const crop = crops[i];
+          if (crop) path = await sendCrop(path, crop);
           const hidden = document.createElement('input');
           hidden.type = 'hidden'; hidden.name = 'storage_path'; hidden.value = path;
           form.appendChild(hidden);
@@ -333,8 +430,8 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
 <style>
   .hidden { display: none; }
   .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
-  .photo { position: relative; border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem; display: grid; gap: 0.4rem; }
-  .photo img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; background: #eee; }
+  .photo { position: relative; border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem; display: grid; gap: 0.4rem; align-content: start; }
+  .photo img { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 4px; background: #eee; }
   .photo label { font-weight: 500; font-size: 0.8rem; }
   .photo .main { position: absolute; top: 0.9rem; left: 0.9rem; background: var(--ink); color: #fff; }
   .upload { border: 2px dashed #cfcfd4; border-radius: 8px; padding: 1rem; margin-top: 1rem; }

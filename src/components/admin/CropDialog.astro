@@ -1,0 +1,79 @@
+---
+/** The crop window. lib/admin/crop-dialog.ts opens it and does the work. */
+interface Props { widthCm: number | null; heightCm: number | null }
+const { widthCm, heightCm } = Astro.props;
+// Each handle moves the corners it lists: 0 top left, 1 top right, 2 bottom right, 3 bottom left.
+const handles = [
+  ['01', 'Top edge'], ['12', 'Right edge'], ['23', 'Bottom edge'], ['30', 'Left edge'],
+  ['0', 'Top left corner'], ['1', 'Top right corner'], ['2', 'Bottom right corner'], ['3', 'Bottom left corner'],
+];
+---
+<dialog class="crop" data-crop-dialog data-width={widthCm} data-height={heightCm} aria-labelledby="crop-heading">
+  <h2 id="crop-heading" data-heading>Crop photo</h2>
+  <p class="muted help">Drag each corner onto the matching corner of the painting. If the photo was taken at an angle, it will be straightened for you.</p>
+  <div class="layout">
+    <div class="area">
+      <div class="stage" data-stage>
+        <canvas data-picture></canvas>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <path class="shade" fill-rule="evenodd" data-shade />
+          <path class="outline" data-outline />
+        </svg>
+        {handles.map(([corners, name]) => <button type="button" class:list={['handle', { edge: corners.length > 1 }]} data-corners={corners} aria-label={`${name}: drag, or use the arrow keys`}></button>)}
+      </div>
+    </div>
+    <div class="side">
+      <h3>How it will look</h3>
+      <canvas class="preview" data-preview></canvas>
+      <label class="check" data-match-row><input type="checkbox" data-match /> Match the painting's shape ({widthCm} × {heightCm} cm)</label>
+      <p class="muted note" role="status" data-note></p>
+    </div>
+  </div>
+  <p class="error" role="alert" data-error></p>
+  <div class="actions" data-actions>
+    <button type="button" data-save>Save crop</button>
+    <button type="button" class="secondary" data-whole>Use whole photo</button>
+    <button type="button" class="secondary" data-whole-rest>Use whole photo for all the rest</button>
+    <button type="button" class="secondary" data-reset>Start again</button>
+    <button type="button" class="secondary cancel" data-cancel>Cancel</button>
+  </div>
+</dialog>
+
+<style>
+  .crop { width: min(1000px, 96vw); max-width: none; max-height: 96vh; max-height: 96dvh; overflow: auto; border: 0; border-radius: 12px; padding: 1.25rem; color: var(--ink); }
+  .crop::backdrop { background: rgb(0 0 0 / 0.6); }
+  .crop [hidden] { display: none; }
+  h2 { margin-bottom: 0.25rem; }
+  .help { margin: 0 0 0.75rem; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 1.25rem; }
+  /* Room around the photo, so corners at its very edge are easy to grab. */
+  .area { background: #ececef; border-radius: 8px; padding: 22px; display: grid; place-items: center; }
+  .stage { --tall: 58vh; position: relative; width: min(100%, var(--tall) * var(--ratio, 1)); aspect-ratio: var(--ratio, 1); user-select: none; -webkit-user-select: none; }
+  .stage canvas, .stage svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .shade { fill: rgb(0 0 0 / 0.55); pointer-events: none; }
+  .outline { fill: transparent; stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: move; touch-action: none; }
+  .handle { position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; padding: 0; border: 0; background: none; display: grid; place-items: center; touch-action: none; cursor: grab; }
+  .handle:active { cursor: grabbing; }
+  .handle::before { content: ''; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4); }
+  .handle.edge::before { width: 13px; height: 13px; background: #fff; border-width: 0; }
+  .handle:focus-visible { outline: 3px solid var(--accent); outline-offset: -4px; border-radius: 50%; }
+  .side { display: grid; gap: 0.75rem; align-content: start; }
+  h3 { font-size: 0.9rem; margin: 0; }
+  .preview { max-width: 100%; max-height: 40vh; border-radius: 4px; box-shadow: 0 2px 10px rgb(0 0 0 / 0.25); }
+  .check { margin: 0; align-items: flex-start; }
+  .note { margin: 0; font-size: 0.85rem; min-height: 4.5em; }
+  .note.warn, .error { color: var(--err); }
+  .error { margin: 0.5rem 0 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.75rem; }
+  .cancel { margin-left: auto; }
+  button:disabled { opacity: 0.6; cursor: default; }
+  @media (max-width: 720px) {
+    .crop { padding: 0.9rem; }
+    .layout { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+    .stage { --tall: 46vh; }
+    .side { grid-template-columns: 90px minmax(0, 1fr); }
+    .side h3 { grid-column: 1 / -1; }
+    .preview { grid-row: 2 / span 2; max-height: 130px; }
+    .note { min-height: 0; }
+  }
+</style>
