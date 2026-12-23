@@ -1,6 +1,6 @@
 ---
 /**
- * Jamie's interview on YouTube. Nothing is loaded from YouTube until the
+ * Jamie's short documentary on YouTube. Nothing is loaded from YouTube until the
  * visitor presses play; without JavaScript the button opens it on YouTube.
  */
 interface Props { videoId: string; title: string; poster: string }
@@ -9,7 +9,7 @@ const { videoId, title, poster } = Astro.props;
 <div class="video" data-video={videoId} data-title={title}>
   <a href={`https://www.youtube.com/watch?v=${videoId}`} target="_blank" rel="noopener" aria-label={`Play video: ${title}`}>
     <img src={poster} alt="" loading="lazy" decoding="async" />
-    <span class="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>Watch the interview</span>
+    <span class="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>Watch the video</span>
   </a>
 </div>
 <script>
