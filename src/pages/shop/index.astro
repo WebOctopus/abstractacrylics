@@ -1,13 +1,16 @@
 ---
 import Layout from '../../layouts/Layout.astro';
 import ArtworkCard from '../../components/ArtworkCard.astro';
+import SetCard from '../../components/SetCard.astro';
 import { createPublicClient, isSupabaseConfigured } from '../../lib/supabase';
 import { listArtworks, listCategories, isOriginalAvailable, type Artwork, type Category } from '../../lib/catalogue';
+import { listAvailableSets, type ArtworkSet } from '../../lib/sets';
 
 const filter = Astro.url.searchParams.get('show') ?? 'all';
 const catSlug = Astro.url.searchParams.get('category') ?? '';
 let artworks: Artwork[] = [];
 let categories: Category[] = [];
+let sets: ArtworkSet[] = [];
 let loadError = false;
 if (isSupabaseConfigured()) {
   const client = createPublicClient();
@@ -22,14 +25,22 @@ if (isSupabaseConfigured()) {
   } catch (e) {
     console.error('Shop: could not load categories', e); // the shop still works without them
   }
+  try {
+    sets = await listAvailableSets(client);
+  } catch (e) {
+    console.error('Shop: could not load sets', e);
+  }
 }
 // Only offer categories that have something in them.
 const usedCats = categories.filter((c) => artworks.some((a) => a.categoryIds.includes(c.id)));
 const currentCat = usedCats.find((c) => c.slug === catSlug) ?? null;
 const shown = artworks.filter((a) =>
+  filter !== 'sets' &&
   (filter === 'originals' ? isOriginalAvailable(a) : filter === 'prints' ? a.prints.length > 0 : true) &&
   (!currentCat || a.categoryIds.includes(currentCat.id)),
 );
+const shownIn = (c: Category, id: string) => artworks.some((a) => a.id === id && a.categoryIds.includes(c.id));
+const shownSets = filter === 'prints' ? [] : sets.filter((s) => s.artworks.every((a) => !currentCat || shownIn(currentCat, a.id)));
 const shopLink = (show: string, category: string | null) => {
   const p = new URLSearchParams();
   if (show !== 'all') p.set('show', show);
@@ -40,6 +51,7 @@ const shopLink = (show: string, category: string | null) => {
 const tabs = [
   { key: 'all', label: 'All work' },
   { key: 'originals', label: 'Originals available' },
+  ...(sets.length || filter === 'sets' ? [{ key: 'sets', label: 'Sets' }] : []),
   { key: 'prints', label: 'Prints' },
 ];
 Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=120, stale-while-revalidate=600');
@@ -60,8 +72,8 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=120, st
       )}
       {currentCat?.description && <p class="catdesc">{currentCat.description}</p>}
       {loadError && <p class="notice error">Sorry, the shop couldn't load just now. Please try again in a minute.</p>}
-      {!loadError && shown.length === 0 && <p class="notice">Nothing to show here yet. New paintings are on the way.</p>}
-      <div class="grid">{shown.map((a) => <ArtworkCard artwork={a} />)}</div>
+      {!loadError && shown.length + shownSets.length === 0 && <p class="notice">Nothing to show here yet. New paintings are on the way.</p>}
+      <div class="grid">{shownSets.map((s) => <SetCard set={s} />)}{shown.map((a) => <ArtworkCard artwork={a} />)}</div>
     </div>
   </section>
 </Layout>

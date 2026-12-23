@@ -1,0 +1,120 @@
+---
+import Layout from '../../../layouts/Layout.astro';
+import RoomPreview from '../../../components/RoomPreview.astro';
+import SetPhotos from '../../../components/SetPhotos.astro';
+import { createPublicClient, isSupabaseConfigured } from '../../../lib/supabase';
+import { isOriginalAvailable } from '../../../lib/catalogue';
+import { formatPence, formatSizeBoth } from '../../../lib/format';
+import { quoteShipping, type ShippingQuote } from '../../../lib/pricing';
+import { fitsWall, flatPhoto } from '../../../lib/rooms';
+import { countWord, getSetBySlug, isSetAvailable, separatePrice, setSizes, type ArtworkSet } from '../../../lib/sets';
+
+const { slug } = Astro.params;
+let found: ArtworkSet | null = null;
+let delivery: ShippingQuote | null = null;
+if (isSupabaseConfigured() && slug) {
+  const client = createPublicClient();
+  try {
+    found = await getSetBySlug(client, slug);
+  } catch (e) {
+    console.error('Set: could not load', e);
+  }
+  if (found && isSetAvailable(found)) {
+    try {
+      delivery = await quoteShipping(client, [{ kind: 'original', quantity: found.artworks.length }], 'uk');
+    } catch (e) {
+      console.error('Set: could not load delivery price', e); // the page still works without it
+    }
+  }
+}
+if (!found) return Astro.rewrite('/404');
+const set = found;
+
+// Once a painting has gone the set is over, so send old links to a painting that is still for sale.
+// Not a permanent redirect: a painting that was only held during a checkout can come back.
+if (!isSetAvailable(set)) {
+  const left = set.artworks.find((a) => isOriginalAvailable(a));
+  Astro.response.headers.set('Cache-Control', 'no-store');
+  return Astro.redirect(left ? `/shop/${left.slug}` : '/shop', 302);
+}
+
+const number = countWord(set.artworks.length);
+const saving = separatePrice(set) - set.pricePence;
+const names = set.artworks.map((a) => a.title).join(' and ');
+const paragraphs = (set.description ?? `${names} work together on the same wall. Hang them side by side, or give each one its own space.`).split(/\n\s*\n/);
+const days = delivery?.minDays != null && delivery.maxDays != null ? `${delivery.minDays} to ${delivery.maxDays} working days` : '';
+
+// The room preview needs a real size and a photo of just the painting, for every painting.
+const hung = set.artworks.flatMap((a) => {
+  const photo = a.width_cm && a.height_cm ? flatPhoto(a.slug, a.images[0]) : null;
+  return photo ? [{ photo: photo.url, checkShape: photo.checkShape, widthCm: a.width_cm!, heightCm: a.height_cm!, depthCm: a.depth_cm }] : [];
+});
+const showRoom = hung.length === set.artworks.length && fitsWall(hung);
+
+Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+---
+<Layout title={set.title} description={`${set.title}: a set of ${number} original abstract paintings by Jamie Scott. ${names}.`} image={set.artworks[0].images[0]?.url}>
+  <section class="section">
+    <div class="container set">
+      <div class="gallery"><SetPhotos artworks={set.artworks} links /></div>
+      <div>
+        <a class="back" href="/shop">← Back to the shop</a>
+        <h1>{set.title}</h1>
+        <p class="muted byline">Set of {number} original paintings by Jamie Scott</p>
+
+        <div class="option" data-set-id={set.id} data-paintings={set.artworks.map((a) => a.id).join(',')}>
+          <p class="price">{formatPence(set.pricePence)} <span class="for">for the set</span></p>
+          {saving > 0 && <p>You save {formatPence(saving)} compared with buying them separately.</p>}
+          {delivery && <p class="muted small">Plus {formatPence(delivery.amountPence)} UK delivery{days && `, usually ${days}`}</p>}
+          <button class="btn" type="button" data-add-set>Add the set to basket</button>
+          <p class="added" role="status" aria-live="polite" data-added></p>
+        </div>
+        {showRoom && <p class="room-link" data-room-link hidden={hung.some((p) => p.checkShape)}><a href="#in-your-home">See them in your home, to scale ↓</a></p>}
+
+        {paragraphs.map((p) => <p>{p}</p>)}
+
+        <h2>In this set</h2>
+        <ul class="paintings">
+          {set.artworks.map((a) => (
+            <li>
+              <a href={`/shop/${a.slug}`}>{a.title}</a>
+              <span class="muted">{[a.medium, formatSizeBoth(a.width_cm, a.height_cm)].filter(Boolean).join(' · ')}</span>
+              <span>{formatPence(a.original_price_pence)} on its own</span>
+            </li>
+          ))}
+        </ul>
+        <p class="muted small">Each painting is one of a kind. If one sells on its own, this set ends. <a href={`/contact?artwork=${encodeURIComponent(set.title)}`}>Ask me about this set</a>.</p>
+      </div>
+    </div>
+  </section>
+  {showRoom && <RoomPreview title={set.title} paintings={hung} size={setSizes(set.artworks)} />}
+</Layout>
+
+<script>
+  import { addToBasket } from '../../../lib/basket';
+  const buy = document.querySelector<HTMLElement>('[data-set-id]');
+  buy?.querySelector('[data-add-set]')?.addEventListener('click', () => {
+    addToBasket({ artworkId: buy.dataset.setId!, kind: 'set', quantity: 1 }, buy.dataset.paintings!.split(','));
+    buy.querySelector('[data-added]')!.innerHTML = 'The set is in your basket. <a href="/basket">View basket →</a>';
+  });
+</script>
+
+<style>
+  .set { display: grid; gap: 3rem; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
+  @media (max-width: 860px) { .set { grid-template-columns: minmax(0, 1fr); gap: 2rem; } }
+  .gallery { padding: clamp(1.25rem, 5%, 3rem); background: var(--white); border: 1px solid var(--line); }
+  .back { text-decoration: none; font-size: 0.9rem; color: var(--muted); }
+  h1 { margin: 0.75rem 0 0.4rem; }
+  .byline { margin: 0; }
+  .option { display: grid; gap: 0.7rem; margin: 1.5rem 0; padding: 1.5rem; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
+  .option p { margin: 0; }
+  .price { font-size: 1.75rem; font-weight: 600; line-height: 1.2; }
+  .for { font-size: 1rem; font-weight: 400; }
+  .small { font-size: 0.9rem; }
+  .added:empty { display: none; }
+  .room-link { font-weight: 600; }
+  h2 { font-size: 1.5rem; margin: 1.75rem 0 0.6rem; }
+  .paintings { list-style: none; margin: 0 0 1rem; padding: 0; border-top: 1px solid var(--line); }
+  .paintings li { display: grid; gap: 0.15rem; padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
+  .paintings a { font-weight: 600; }
+</style>

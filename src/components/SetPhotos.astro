@@ -1,0 +1,23 @@
+---
+/** The paintings of a set side by side. To scale if every one has a size and a straight-on photo. */
+import type { Artwork } from '../lib/catalogue';
+import { flatPhoto } from '../lib/rooms';
+interface Props { artworks: Artwork[]; links?: boolean }
+const { artworks, links = false } = Astro.props;
+const flat = artworks.map((a) => (a.width_cm && a.height_cm ? flatPhoto(a.slug, a.images[0]) : null));
+// An uploaded photo might show a room rather than just the painting, so those aren't drawn to scale.
+const toScale = flat.every((f) => f && !f.checkShape);
+const Tag = links ? 'a' : 'span';
+---
+<div class:list={['photos', { scaled: toScale }]}>
+  {artworks.map((a, i) => (
+    <Tag href={links ? `/shop/${a.slug}` : undefined} style={toScale ? `flex:${a.width_cm} 1 0` : undefined}>
+      <img src={toScale ? flat[i]!.url : a.images[0]?.url ?? ''} alt={a.images[0]?.alt ?? a.title} loading={links ? 'eager' : 'lazy'} style={toScale ? `aspect-ratio:${a.width_cm} / ${a.height_cm}` : undefined} />
+    </Tag>
+  ))}
+</div>
+<style>
+  .photos { display: flex; gap: 4%; align-items: center; width: 100%; }
+  .photos > * { flex: 1 1 0; min-width: 0; display: block; }
+  .photos img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: cover; box-shadow: 0 6px 18px rgb(0 0 0 / 0.18); }
+</style>

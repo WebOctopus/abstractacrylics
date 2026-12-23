@@ -88,16 +88,16 @@ export async function markPaid(sessionId: string): Promise<void> {
   // reserved_session_id keeps the buying order's id after the sale, so a replay matches again.
   const nowIso = new Date().toISOString();
   for (const artworkId of originalIds(order)) {
-    const { data, error } = await db
+    // Counted rather than selected, for the reason given in reserveOriginals.
+    const { count, error } = await db
       .from('artworks')
-      .update({ original_status: 'sold', reserved_until: null, reserved_session_id: order.id })
+      .update({ original_status: 'sold', reserved_until: null, reserved_session_id: order.id }, { count: 'exact' })
       .eq('id', artworkId)
       .or(
         `reserved_session_id.eq.${order.id},original_status.eq.available,and(original_status.eq.reserved,reserved_until.lt.${nowIso})`,
-      )
-      .select('id');
+      );
     if (error) throw error;
-    if (!data?.length) reviewReasons.push(`Original ${artworkId} was already sold or held by another customer; refund or contact the buyer.`);
+    if (!count) reviewReasons.push(`Original ${artworkId} was already sold or held by another customer; refund or contact the buyer.`);
   }
 
   const shippingRate = session.shipping_cost?.shipping_rate;

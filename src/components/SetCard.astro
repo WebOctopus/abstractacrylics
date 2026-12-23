@@ -1,0 +1,27 @@
+---
+import SetPhotos from './SetPhotos.astro';
+import { formatPence } from '../lib/format';
+import { countWord, type ArtworkSet } from '../lib/sets';
+interface Props { set: ArtworkSet }
+const { set } = Astro.props;
+---
+<a class="card" href={`/shop/sets/${set.slug}`}>
+  <div class="frame">
+    <SetPhotos artworks={set.artworks} />
+    <span class="badge tag">Set of {countWord(set.artworks.length)}</span>
+  </div>
+  <div class="meta">
+    <h3>{set.title}</h3>
+    <p class="muted">{set.artworks.map((a) => a.title).join(' + ')}</p>
+    <p class="price">{formatPence(set.pricePence)} for the set</p>
+  </div>
+</a>
+<style>
+  .card { text-decoration: none; display: block; }
+  .frame { position: relative; aspect-ratio: 4 / 5; padding: 3.25rem 1.25rem 1.25rem; background: var(--white); border: 1px solid var(--line); overflow: hidden; display: grid; align-items: center; }
+  .tag { position: absolute; top: 0.75rem; left: 0.75rem; }
+  .meta { padding-top: 0.9rem; }
+  h3 { font-size: 1.2rem; margin: 0 0 0.2rem; }
+  .meta p { margin: 0; font-size: 0.9rem; }
+  .price { font-weight: 600; margin-top: 0.35rem !important; }
+</style>

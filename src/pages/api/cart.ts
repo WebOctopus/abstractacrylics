@@ -1,6 +1,6 @@
 /**
  * POST /api/cart  { items: CartItemInput[], region?: 'uk'|'europe'|'world' }
- * Returns the server-priced basket (PricedCart) or { error, code, artworkId }.
+ * Returns the server-priced basket (PricedCart) or { error, code, artworkId, kind }.
  */
 import type { APIRoute } from 'astro';
 import { createPublicClient } from '../../lib/supabase';
@@ -28,7 +28,7 @@ export const POST: APIRoute = async ({ request }) => {
     return json(priced);
   } catch (e) {
     if (e instanceof CartError) {
-      return json({ error: e.message, code: e.code, artworkId: e.artworkId ?? null }, e.code === 'empty' ? 200 : 409);
+      return json({ error: e.message, code: e.code, artworkId: e.artworkId ?? null, kind: e.kind ?? null }, e.code === 'empty' ? 200 : 409);
     }
     console.error('api/cart failed', e);
     return json({ error: 'Something went wrong pricing your basket.', code: 'server' }, 500);

@@ -8,12 +8,14 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ARTWORK_SELECT, isOriginalAvailable, mapArtwork, type Artwork } from './catalogue';
+import { isSetAvailable, mapSet, SET_SELECT, splitSetPrice, countWord, type ArtworkSet } from './sets';
 
-export type CartKind = 'original' | 'print';
+export type CartKind = 'original' | 'print' | 'set';
 export type ShippingRegion = 'uk' | 'europe' | 'world';
 export const SHIPPING_REGIONS: ShippingRegion[] = ['uk', 'europe', 'world'];
 
 export interface CartItemInput {
+  /** The artwork's id, or the set's id when kind is 'set'. */
   artworkId: string;
   kind: CartKind;
   printVariantId?: string;
@@ -21,6 +23,7 @@ export interface CartItemInput {
 }
 
 export interface PricedLine {
+  /** The artwork's id, or the set's id when kind is 'set'. */
   artworkId: string;
   slug: string;
   kind: CartKind;
@@ -31,6 +34,8 @@ export interface PricedLine {
   quantity: number;
   lineTotalPence: number;
   imageUrl: string | null;
+  /** Sets only: the paintings in it, with the set price shared between them. */
+  parts?: { artworkId: string; title: string; pricePence: number }[];
 }
 
 export interface ShippingQuote {
@@ -54,11 +59,14 @@ export type CartErrorCode = 'empty' | 'invalid' | 'not_found' | 'unavailable' | 
 export class CartError extends Error {
   code: CartErrorCode;
   artworkId?: string;
-  constructor(code: CartErrorCode, message: string, artworkId?: string) {
+  /** Which kind of basket line is at fault. Without it, every line for artworkId is. */
+  kind?: CartKind;
+  constructor(code: CartErrorCode, message: string, artworkId?: string, kind?: CartKind) {
     super(message);
     this.name = 'CartError';
     this.code = code;
     this.artworkId = artworkId;
+    this.kind = kind;
   }
 }
 
@@ -77,7 +85,7 @@ export function parseCartItems(raw: unknown): CartItemInput[] {
     const printVariantId = r?.printVariantId == null ? undefined : String(r.printVariantId);
     const quantity = Number.isInteger(r?.quantity) ? r.quantity : 1;
     if (!UUID.test(artworkId)) throw new CartError('invalid', 'Unknown artwork.');
-    if (kind !== 'original' && kind !== 'print') throw new CartError('invalid', 'Unknown item type.');
+    if (kind !== 'original' && kind !== 'print' && kind !== 'set') throw new CartError('invalid', 'Unknown item type.');
     if (kind === 'print' && (!printVariantId || !UUID.test(printVariantId))) {
       throw new CartError('invalid', 'Choose a print size.', artworkId);
     }
@@ -86,7 +94,7 @@ export function parseCartItems(raw: unknown): CartItemInput[] {
   });
 }
 
-/** Merge duplicate lines (same artwork + kind + variant). Originals are always quantity 1. */
+/** Merge duplicate lines (same artwork + kind + variant). Originals and sets are always quantity 1. */
 function normalise(items: CartItemInput[]): CartItemInput[] {
   const map = new Map<string, CartItemInput>();
   for (const it of items) {
@@ -96,14 +104,14 @@ function normalise(items: CartItemInput[]): CartItemInput[] {
     else map.set(key, { ...it });
   }
   return [...map.values()].map((it) =>
-    it.kind === 'original' ? { ...it, quantity: 1 } : { ...it, quantity: Math.min(it.quantity, MAX_PRINT_QTY) },
+    it.kind === 'print' ? { ...it, quantity: Math.min(it.quantity, MAX_PRINT_QTY) } : { ...it, quantity: 1 },
   );
 }
 
 interface RateRow {
   id: string;
   name: string;
-  applies_to: CartKind;
+  applies_to: 'original' | 'print';
   region: ShippingRegion;
   amount_pence: number;
   additional_item_pence: number;
@@ -122,7 +130,7 @@ export async function priceCart(
   if (!SHIPPING_REGIONS.includes(region)) throw new CartError('invalid', 'Unknown shipping region.');
   const cart = normalise(items);
 
-  const ids = [...new Set(cart.map((i) => i.artworkId))];
+  const ids = [...new Set(cart.filter((i) => i.kind !== 'set').map((i) => i.artworkId))];
   const { data, error } = await supabase
     .from('artworks')
     .select(ARTWORK_SELECT)
@@ -132,14 +140,18 @@ export async function priceCart(
   const artworks = new Map<string, Artwork>((data ?? []).map((r: any) => [r.id, mapArtwork(r)]));
 
   const now = new Date();
+  const sets = await loadSets(supabase, cart.filter((i) => i.kind === 'set').map((i) => i.artworkId));
+  checkNoPaintingTwice(cart, sets);
+
   const lines: PricedLine[] = cart.map((it) => {
+    if (it.kind === 'set') return priceSet(sets.get(it.artworkId), it.artworkId, now);
     const a = artworks.get(it.artworkId);
     if (!a) throw new CartError('not_found', 'One of the artworks in your basket is no longer listed.', it.artworkId);
     const image = a.images[0]?.url ?? null;
 
     if (it.kind === 'original') {
       if (!isOriginalAvailable(a, now) || a.original_price_pence == null) {
-        throw new CartError('unavailable', `Sorry, the original "${a.title}" is no longer available.`, a.id);
+        throw new CartError('unavailable', `Sorry, the original "${a.title}" is no longer available.`, a.id, 'original');
       }
       return {
         artworkId: a.id,
@@ -156,7 +168,7 @@ export async function priceCart(
     }
 
     const p = a.prints.find((x) => x.variantId === it.printVariantId);
-    if (!p) throw new CartError('unavailable', `That print size of "${a.title}" is no longer available.`, a.id);
+    if (!p) throw new CartError('unavailable', `That print size of "${a.title}" is no longer available.`, a.id, 'print');
     return {
       artworkId: a.id,
       slug: a.slug,
@@ -176,13 +188,59 @@ export async function priceCart(
   return { lines, shipping, subtotalPence, totalPence: subtotalPence + shipping.amountPence, currency: 'gbp' };
 }
 
+async function loadSets(supabase: SupabaseClient, ids: string[]): Promise<Map<string, ArtworkSet>> {
+  if (!ids.length) return new Map();
+  const { data, error } = await supabase.from('artwork_sets').select(SET_SELECT).in('id', ids);
+  if (error) throw error;
+  return new Map((data ?? []).map((r: any) => [r.id, mapSet(r)]));
+}
+
+function priceSet(set: ArtworkSet | undefined, id: string, now: Date): PricedLine {
+  if (!set || !isSetAvailable(set, now)) {
+    const name = set ? `the set "${set.title}"` : 'one of the sets in your basket';
+    throw new CartError('unavailable', `Sorry, ${name} can't be bought together any more. Any paintings still for sale are in the shop on their own.`, id, 'set');
+  }
+  const shares = splitSetPrice(set.pricePence, set.artworks.map((a) => a.original_price_pence ?? 0));
+  return {
+    artworkId: set.id,
+    slug: set.slug,
+    kind: 'set',
+    printVariantId: null,
+    title: set.title,
+    variantLabel: `Set of ${countWord(set.artworks.length)} original paintings`,
+    unitPricePence: set.pricePence,
+    quantity: 1,
+    lineTotalPence: set.pricePence,
+    imageUrl: set.artworks[0].images[0]?.url ?? null,
+    parts: set.artworks.map((a, i) => ({ artworkId: a.id, title: a.title, pricePence: shares[i] })),
+  };
+}
+
+/** Each painting is one of a kind, so it can't be bought alone and in a set, or in two sets. */
+function checkNoPaintingTwice(cart: CartItemInput[], sets: Map<string, ArtworkSet>) {
+  const inSet = new Map<string, string>(); // painting id -> title of the set it is bought in
+  for (const it of cart) {
+    const set = it.kind === 'set' ? sets.get(it.artworkId) : undefined;
+    for (const a of set?.artworks ?? []) {
+      const other = inSet.get(a.id);
+      if (other) throw new CartError('unavailable', `"${a.title}" is already in your basket as part of "${other}", so we left out "${set!.title}".`, set!.id, 'set');
+      inSet.set(a.id, set!.title);
+    }
+  }
+  for (const it of cart) {
+    const title = it.kind === 'original' ? inSet.get(it.artworkId) : undefined;
+    if (title) throw new CartError('unavailable', `That painting is already in your basket as part of "${title}", so we removed the single one.`, it.artworkId, 'original');
+  }
+}
+
 /**
  * Shipping = for each kind present (originals, prints), the first active rate for
  * the region: amount + packaging + additional_item x (item count - 1).
+ * Each painting in a set counts as one original.
  */
 export async function quoteShipping(
   supabase: SupabaseClient,
-  lines: Pick<PricedLine, 'kind' | 'quantity'>[],
+  lines: Pick<PricedLine, 'kind' | 'quantity' | 'parts'>[],
   region: ShippingRegion,
 ): Promise<ShippingQuote> {
   const { data, error } = await supabase
@@ -196,8 +254,10 @@ export async function quoteShipping(
 
   const quote: ShippingQuote = { label: '', amountPence: 0, minDays: null, maxDays: null, rateIds: [] };
   const labels: string[] = [];
-  for (const kind of ['original', 'print'] as CartKind[]) {
-    const count = lines.filter((l) => l.kind === kind).reduce((s, l) => s + l.quantity, 0);
+  for (const kind of ['original', 'print'] as const) {
+    const count = lines
+      .filter((l) => (l.kind === 'print') === (kind === 'print'))
+      .reduce((s, l) => s + (l.parts?.length ?? l.quantity), 0);
     if (!count) continue;
     const rate = rates.find((r) => r.applies_to === kind);
     if (!rate) throw new CartError('no_shipping_rate', `Sorry, we can't ship ${kind}s to that region yet. Please get in touch.`);

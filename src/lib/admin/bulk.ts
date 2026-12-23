@@ -29,6 +29,7 @@ export const BULK_ACTIONS = {
   set_size: 'Set size (cm)…',
   add_category: 'Add to category…',
   remove_category: 'Remove from category…',
+  make_set: 'Make a set…',
   delete: 'Delete permanently',
 } as const;
 export type BulkAction = keyof typeof BULK_ACTIONS;

@@ -28,13 +28,15 @@ function sameLine(a: BasketItem, b: BasketItem) {
   return a.artworkId === b.artworkId && a.kind === b.kind && (a.printVariantId ?? '') === (b.printVariantId ?? '');
 }
 
-export function addToBasket(item: BasketItem) {
-  const items = readBasket();
+/** paintingIds: for a set, the paintings in it. */
+export function addToBasket(item: BasketItem, paintingIds: string[] = []) {
+  // A painting is one of a kind: buying the set replaces any of its paintings already in the basket.
+  const items = readBasket().filter((i) => !(i.kind === 'original' && paintingIds.includes(i.artworkId)));
   const existing = items.find((i) => sameLine(i, item));
   if (existing) {
-    existing.quantity = item.kind === 'original' ? 1 : Math.min(existing.quantity + item.quantity, 20);
+    existing.quantity = item.kind === 'print' ? Math.min(existing.quantity + item.quantity, 20) : 1;
   } else {
-    items.push({ ...item, quantity: item.kind === 'original' ? 1 : item.quantity });
+    items.push({ ...item, quantity: item.kind === 'print' ? item.quantity : 1 });
   }
   write(items);
 }

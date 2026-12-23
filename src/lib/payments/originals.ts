@@ -10,13 +10,14 @@ export async function reserveOriginals(artworkIds: string[], sessionRef: string,
   const taken: string[] = [];
   const nowIso = new Date().toISOString();
   for (const id of artworkIds) {
-    const { data, error } = await db
+    // Count the rows changed; don't add .select(). The API applies an or() filter again to the
+    // rows an update returns, which fails or hides the row we have just changed.
+    const { count, error } = await db
       .from('artworks')
-      .update({ original_status: 'reserved', reserved_until: until.toISOString(), reserved_session_id: sessionRef })
+      .update({ original_status: 'reserved', reserved_until: until.toISOString(), reserved_session_id: sessionRef }, { count: 'exact' })
       .eq('id', id)
-      .or(`original_status.eq.available,and(original_status.eq.reserved,reserved_until.lt.${nowIso})`)
-      .select('id');
-    if (error || !data?.length) {
+      .or(`original_status.eq.available,and(original_status.eq.reserved,reserved_until.lt.${nowIso})`);
+    if (error || !count) {
       await releaseOriginals(taken, sessionRef);
       if (error) throw error;
       return false;

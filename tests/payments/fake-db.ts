@@ -47,17 +47,23 @@ class Query implements PromiseLike<any> {
   private filters: Filter[] = [];
   private op: 'select' | 'insert' | 'update' = 'select';
   private payload: any;
+  private hasOr = false;
   private selectCols = '*';
   private single: 'one' | 'maybe' | null = null;
   constructor(private db: FakeDb, private table: string) {}
 
-  select(cols = '*') { this.selectCols = cols; return this; }
+  select(cols = '*') {
+    // The real API fails here: it applies the or() filter again to the returned rows.
+    if (this.op === 'update' && this.hasOr) throw new Error('update().or().select() does not work in PostgREST; use { count: "exact" }');
+    this.selectCols = cols;
+    return this;
+  }
   insert(p: any) { this.op = 'insert'; this.payload = p; return this; }
-  update(p: any) { this.op = 'update'; this.payload = p; return this; }
+  update(p: any, _opts?: { count: 'exact' }) { this.op = 'update'; this.payload = p; return this; }
   eq(c: string, v: any) { this.filters.push((r) => r[c] === v); return this; }
   neq(c: string, v: any) { this.filters.push((r) => r[c] !== v); return this; }
   in(c: string, vs: any[]) { this.filters.push((r) => vs.includes(r[c])); return this; }
-  or(expr: string) { this.filters.push(parseOr(expr)); return this; }
+  or(expr: string) { this.hasOr = true; this.filters.push(parseOr(expr)); return this; }
   order() { return this; }
   limit() { return this; }
   maybeSingle() { this.single = 'maybe'; return this; }
@@ -70,7 +76,7 @@ class Query implements PromiseLike<any> {
     return { ...r };
   }
 
-  private run(): { data: any; error: any } {
+  private run(): { data: any; error: any; count?: number } {
     const rows = this.db.tables[this.table];
     if (this.op === 'insert') {
       if (this.db.failInsertInto === this.table) return { data: null, error: { message: 'insert failed' } };
@@ -89,7 +95,7 @@ class Query implements PromiseLike<any> {
     if (this.op === 'update') for (const r of matched) Object.assign(r, Object.fromEntries(Object.entries(this.payload).filter(([, v]) => v !== undefined)));
     const data = matched.map((r) => this.embed(r));
     if (this.single) return { data: data[0] ?? null, error: null };
-    return { data, error: null };
+    return { data, error: null, count: data.length };
   }
 
   then<T1 = any, T2 = never>(ok?: ((v: any) => T1 | PromiseLike<T1>) | null, bad?: ((e: any) => T2 | PromiseLike<T2>) | null) {

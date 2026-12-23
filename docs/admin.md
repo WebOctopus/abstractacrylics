@@ -8,6 +8,7 @@ The shop admin lives at `/admin` (e.g. https://abstractacrylics.co.uk/admin).
 |---|---|
 | `/admin` | Dashboard: counts of artworks, drafts, originals for sale, paid orders to pack |
 | `/admin/artworks` | Spreadsheet-style list. Edit title, categories, shop status, original status and price, size (width × height × depth cm), prints, featured and order straight in the table, then **Save changes** (or Enter). Tick rows (shift-click for a range, or the header box for all) and use **Bulk actions**: publish, move to draft, feature, prints on/off, offer all print sizes, original for sale / not for sale / sold, set price, set size, add to / remove from category, delete. Filter dropdowns apply as soon as you pick (status, category, original, featured, no price, no size); sort by title, status, price or order |
+| `/admin/sets` | Sets of two or more matching paintings at one price. Choose the paintings (or tick them in the artworks list and use **Bulk actions → Make a set**), put them in hanging order, set the price and tick **Show in the shop**. The list says why a set isn't for sale, e.g. "Teal Vortex has sold" |
 | `/admin/categories` | Painting categories (name, web address, description, order, shown on shop). Paintings can be in several. Active categories with published paintings appear as filters on `/shop` and as pills on the home page, between For Sale and Featured |
 | `/admin/artworks/new` | Add an artwork (then add photos and print options on its page) |
 | `/admin/artworks/<id>` | Edit details, categories, original price and status, upload/reorder/remove photos, choose print sizes and per-artwork price overrides, delete |
@@ -32,6 +33,18 @@ The painting page (`/shop/<web address>`) is built from the artwork's details:
 - A painting with no saved description shows starter wording from `src/data/starter-copy.ts`.
   Anything saved in the admin replaces it.
 - **Delivery price** comes from the UK rate for originals in `/admin/shipping`.
+
+## Sets
+
+- Each painting in a set stays on sale on its own. A set shows in the shop only while **every** painting
+  in it is published and for sale, so it leaves the shop by itself when one sells or is being paid for.
+  Links to it then go to a painting that is still available. Nothing needs changing in the admin.
+- Selling a set marks all its paintings as sold. The order lists each painting, with the set price shared
+  between them in proportion to their own prices.
+- Delivery is charged as that many originals (first item + each extra item).
+- "See them in your home" hangs the paintings side by side, 8 cm apart. Every painting needs a size and a
+  straight-on photo, as above. The set's admin page says what is missing.
+- A painting that is in a set can't be deleted until it is taken out of the set.
 
 ## How access works
 

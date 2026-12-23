@@ -148,6 +148,11 @@ if (Astro.request.method === 'POST') {
           res = back('saved', bulk === 'add_category' ? `Added ${n} to the category.` : `Removed ${n} from the category.`);
           break;
         }
+        case 'make_set': {
+          if (ids.length < 2) { errors = ['Tick at least two paintings to make a set.']; break; }
+          res = Astro.redirect(`/admin/sets/new?${ids.map((id) => `art=${id}`).join('&')}`, 303);
+          break;
+        }
         case 'delete': {
           if (str(fd, 'confirm_delete') !== 'yes') { errors = ['Deleting needs confirming. Please try again.']; break; }
           const { data: imgs } = await supabase.from('artwork_images').select('storage_path').in('artwork_id', ids);
