@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRowEdits, selectedIds, diffLinks, isBulkAction, parseSort } from '../../src/lib/admin/bulk';
+import { parseRowEdits, selectedIds, diffLinks, isBulkAction, parseSort, parseCm } from '../../src/lib/admin/bulk';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -60,6 +60,27 @@ describe('parseRowEdits', () => {
     const fd = new FormData();
     row(fd, A, { title: 'X', status: 'draft', original: 'sold', cats_present: '1' });
     expect(parseRowEdits(fd).rows[0].categories).toEqual([]);
+  });
+});
+
+describe('sizes', () => {
+  it('reads width, height and depth from a row', () => {
+    const fd = new FormData();
+    row(fd, A, { title: 'X', status: 'draft', original: 'sold', w: '50', h: '100,5', d: '' });
+    expect(parseRowEdits(fd).rows[0].patch).toMatchObject({ width_cm: 50, height_cm: 100.5, depth_cm: null });
+  });
+  it('rejects a size that is not a number of cm', () => {
+    const fd = new FormData();
+    row(fd, A, { title: 'Big', status: 'draft', original: 'sold', w: '50cm' });
+    const { rows, errors } = parseRowEdits(fd);
+    expect(rows).toEqual([]);
+    expect(errors[0]).toMatch(/Big: sizes must be numbers/);
+  });
+  it('parseCm', () => {
+    expect(parseCm('')).toBeNull();
+    expect(parseCm(' 60.04 ')).toBe(60);
+    expect(Number.isNaN(parseCm('-1'))).toBe(true);
+    expect(Number.isNaN(parseCm('10000'))).toBe(true);
   });
 });
 

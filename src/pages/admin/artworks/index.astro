@@ -3,7 +3,7 @@ import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { requireAdmin } from '../../../lib/admin/auth';
 import { dbMessage } from '../../../lib/admin/artworks';
 import { penceToPounds, poundsToPence, str } from '../../../lib/admin/form';
-import { BULK_ACTIONS, isBulkAction, selectedIds, parseRowEdits, diffLinks, isUuid, SORTS, parseSort } from '../../../lib/admin/bulk';
+import { BULK_ACTIONS, isBulkAction, parseCm, selectedIds, parseRowEdits, diffLinks, isUuid, SORTS, parseSort } from '../../../lib/admin/bulk';
 import { IMAGE_BUCKET, imageUrl, isBucketPath } from '../../../lib/supabase';
 export const prerender = false;
 
@@ -117,6 +117,14 @@ if (Astro.request.method === 'POST') {
           res = await upd({ original_price_pence: p }, `Set the original price of ${n} to £${penceToPounds(p)}.`);
           break;
         }
+        case 'set_size': {
+          const w = parseCm(str(fd, 'bulk_w')), h = parseCm(str(fd, 'bulk_h')), d = parseCm(str(fd, 'bulk_d'));
+          if ([w, h, d].some((v) => Number.isNaN(v))) { errors = ['Sizes must be numbers of centimetres, like 50 or 50.5.']; break; }
+          if (w === null || h === null) { errors = ['Enter at least the width and height.']; break; }
+          res = await upd({ width_cm: w, height_cm: h, ...(d !== null ? { depth_cm: d } : {}) },
+            `Set the size of ${n} to ${w} × ${h}${d !== null ? ` × ${d}` : ''} cm.`);
+          break;
+        }
         case 'add_all_sizes': {
           const { data: sizes, error } = await supabase.from('print_sizes').select('id').eq('active', true);
           if (error) { errors = [dbMessage(error)]; break; }
@@ -168,7 +176,7 @@ const dir = params.get('dir') === 'desc' ? 'desc' : 'asc';
 
 let query = supabase
   .from('artworks')
-  .select('id, slug, title, year, original_price_pence, original_status, prints_enabled, status, featured, sort_order, updated_at, artwork_images(storage_path, sort_order), artwork_categories(category_id), print_variants(active)')
+  .select('id, slug, title, year, width_cm, height_cm, depth_cm, original_price_pence, original_status, prints_enabled, status, featured, sort_order, updated_at, artwork_images(storage_path, sort_order), artwork_categories(category_id), print_variants(active)')
   .order(SORTS[sort], { ascending: dir === 'asc', nullsFirst: false })
   .order('created_at', { ascending: false });
 if (status === 'draft' || status === 'published') query = query.eq('status', status);
@@ -176,6 +184,7 @@ if (original && ['available', 'reserved', 'sold', 'not_for_sale'].includes(origi
 if (flag === 'featured') query = query.eq('featured', true);
 if (flag === 'no_price') query = query.is('original_price_pence', null);
 if (flag === 'no_prints') query = query.eq('prints_enabled', false);
+if (flag === 'no_size') query = query.or('width_cm.is.null,height_cm.is.null');
 if (q) query = query.ilike('title', `%${q.replace(/[%_]/g, '')}%`);
 
 const [{ data: rawArtworks, error }, { data: categories }, { data: allStatuses }] = await Promise.all([
@@ -223,7 +232,7 @@ const filtered = !!(original || cat || flag || q);
     <a href={link({ status: 'draft' })} class={status === 'draft' ? 'on' : ''}>Drafts <span>({counts.draft})</span></a>
   </nav>
 
-  <form class="row filters" method="get">
+  <form class="row filters" method="get" id="filters">
     {status && <input type="hidden" name="status" value={status} />}
     <input type="hidden" name="sort" value={sort} />
     <input type="hidden" name="dir" value={dir} />
@@ -245,8 +254,9 @@ const filtered = !!(original || cat || flag || q);
       <option value="featured" selected={flag === 'featured'}>Featured on home page</option>
       <option value="no_price" selected={flag === 'no_price'}>No original price yet</option>
       <option value="no_prints" selected={flag === 'no_prints'}>Prints switched off</option>
+      <option value="no_size" selected={flag === 'no_size'}>No size yet</option>
     </select>
-    <button class="secondary" type="submit">Filter</button>
+    <button class="secondary" type="submit">Search</button>
     {filtered && <a href={link({ q: null, cat: null, original: null, flag: null })}>Clear</a>}
   </form>
 
@@ -269,6 +279,9 @@ const filtered = !!(original || cat || flag || q);
             {(categories ?? []).map((c) => <option value={c.id}>{c.name}</option>)}
           </select>
           <input type="text" inputmode="decimal" name="bulk_price" id="bulk_price" placeholder="Price £" aria-label="Price for bulk action" data-for="set_price" />
+          <span class="dims" data-for="set_size">
+            <input type="text" inputmode="decimal" name="bulk_w" placeholder="W" aria-label="Width in cm for bulk action" />×<input type="text" inputmode="decimal" name="bulk_h" placeholder="H" aria-label="Height in cm for bulk action" />×<input type="text" inputmode="decimal" name="bulk_d" placeholder="D" aria-label="Depth in cm for bulk action (optional)" /> cm
+          </span>
           <input type="hidden" name="confirm_delete" id="confirm_delete" value="" />
           <button class="secondary" type="submit" name="_action" value="bulk" id="apply">Apply</button>
           <span class="muted" id="selcount" aria-live="polite"></span>
@@ -289,6 +302,7 @@ const filtered = !!(original || cat || flag || q);
               <th><a href={sortLink('status')}>Shop{arrow('status')}</a></th>
               <th>Original</th>
               <th><a href={sortLink('price')}>Price £{arrow('price')}</a></th>
+              <th title="Width × height × depth of the painting, in cm">Size cm (W × H × D)</th>
               <th title="Sell prints">Prints</th>
               <th title="Feature on the home page">★</th>
               <th><a href={sortLink('order')}>Order{arrow('order')}</a></th>
@@ -342,9 +356,12 @@ const filtered = !!(original || cat || flag || q);
                     </select>
                   </td>
                   <td class="c-price"><input type="text" inputmode="decimal" name={f('price')} value={penceToPounds(a.original_price_pence)} placeholder="—" aria-label="Original price in pounds" /></td>
+                  <td class="c-size"><span class="dims">
+                    <input type="text" inputmode="decimal" name={f('w')} value={a.width_cm ?? ''} placeholder="W" aria-label="Width in cm" />×<input type="text" inputmode="decimal" name={f('h')} value={a.height_cm ?? ''} placeholder="H" aria-label="Height in cm" />×<input type="text" inputmode="decimal" name={f('d')} value={a.depth_cm ?? ''} placeholder="D" aria-label="Depth in cm" />
+                  </span></td>
                   <td class="c-mid">
                     <input type="checkbox" name={f('prints')} checked={a.prints_enabled} aria-label="Sell prints" />
-                    <div class="small muted" title="Print sizes offered">{a.prints_enabled ? (sizes ? `${sizes} size${sizes === 1 ? '' : 's'}` : 'no sizes') : ''}</div>
+                    <div class="small muted" title="Print sizes offered">{a.prints_enabled ? (sizes ? `${sizes} print size${sizes === 1 ? '' : 's'}` : 'no print sizes') : ''}</div>
                   </td>
                   <td class="c-mid"><input type="checkbox" name={f('featured')} checked={a.featured} aria-label="Feature on home page" /></td>
                   <td class="c-order"><input type="number" name={f('order')} value={a.sort_order} aria-label="Display order" /></td>
@@ -360,6 +377,31 @@ const filtered = !!(original || cat || flag || q);
 </AdminLayout>
 
 <script>
+  // Unsaved table edits, shared with the filter bar so a filter change can't lose them silently.
+  const state = { dirty: 0, leaving: false };
+
+  // Filter dropdowns apply as soon as you pick an option.
+  const filters = document.getElementById('filters') as HTMLFormElement | null;
+  if (filters) {
+    for (const sel of filters.querySelectorAll<HTMLSelectElement>('select')) {
+      let prev = sel.value;
+      sel.addEventListener('change', () => {
+        if (state.dirty && !confirm('You have unsaved changes in the table. Discard them and change the filter?')) {
+          sel.value = prev;
+          return;
+        }
+        prev = sel.value;
+        state.leaving = true;
+        filters.requestSubmit();
+      });
+    }
+    filters.addEventListener('submit', (e) => {
+      if (state.leaving) return;
+      if (state.dirty && !confirm('You have unsaved changes in the table. Discard them and search?')) { e.preventDefault(); return; }
+      state.leaving = true;
+    });
+  }
+
   const form = document.getElementById('grid') as HTMLFormElement | null;
   if (form) {
     const dirty = new Set<string>();
@@ -369,6 +411,7 @@ const filtered = !!(original || cat || flag || q);
     const save = document.getElementById('save') as HTMLButtonElement;
     const note = document.getElementById('dirtynote')!;
     const refreshDirty = () => {
+      state.dirty = dirty.size;
       hidden.value = [...dirty].join(',');
       save.textContent = dirty.size ? `Save changes (${dirty.size})` : 'Save changes';
       note.textContent = dirty.size ? 'Unsaved changes' : '';
@@ -451,7 +494,7 @@ const filtered = !!(original || cat || flag || q);
       }
       submitting = true;
     });
-    window.addEventListener('beforeunload', (e) => { if (dirty.size && !submitting) e.preventDefault(); });
+    window.addEventListener('beforeunload', (e) => { if (dirty.size && !submitting && !state.leaving) e.preventDefault(); });
   }
 </script>
 
@@ -469,7 +512,7 @@ const filtered = !!(original || cat || flag || q);
   .toolbar select, .toolbar input[type=text] { width: auto; }
   .toolbar input[type=text] { max-width: 120px; }
   .tablewrap { overflow-x: auto; }
-  table.sheet { min-width: 980px; }
+  table.sheet { min-width: 1180px; }
   table.sheet td { padding: 0.4rem 0.4rem; }
   table.sheet th a { color: inherit; text-decoration: none; }
   table.sheet tr.dirty td { background: #fffbeb; }
@@ -482,6 +525,9 @@ const filtered = !!(original || cat || flag || q);
   .links { display: flex; gap: 0.75rem; margin-top: 0.2rem; }
   .c-cats { min-width: 140px; max-width: 220px; }
   .c-price input { width: 6.5rem; }
+  .dims { display: inline-flex; align-items: center; gap: 0.2rem; white-space: nowrap; color: var(--muted); }
+  .dims input { width: 3.6rem !important; padding-left: 0.35rem !important; padding-right: 0.35rem !important; }
+  .dims[hidden] { display: none; }
   .c-order input { width: 4.5rem; }
   .c-mid { text-align: center; }
   .c-mid input { width: 1.1rem; height: 1.1rem; }

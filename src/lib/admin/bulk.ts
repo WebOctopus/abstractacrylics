@@ -1,5 +1,14 @@
 // Bulk actions and inline (spreadsheet-style) edits for the artworks list.
 import { str, poundsToPence, optInt } from './form';
+
+/** A size in cm: blank -> null, otherwise 0 to 9999.9 (the column is numeric(6,1)). NaN if invalid. */
+export function parseCm(raw: string): number | null {
+  const s = raw.replace(',', '.').trim();
+  if (s === '') return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0 || n >= 10000) return NaN;
+  return Math.round(n * 10) / 10;
+}
 import { ORIGINAL_STATUSES, ARTWORK_STATUSES } from './artworks';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -17,6 +26,7 @@ export const BULK_ACTIONS = {
   original_not_for_sale: 'Original: not for sale',
   original_sold: 'Original: sold',
   set_price: 'Set original price…',
+  set_size: 'Set size (cm)…',
   add_category: 'Add to category…',
   remove_category: 'Remove from category…',
   delete: 'Delete permanently',
@@ -42,6 +52,9 @@ export type RowEdit = {
     prints_enabled: boolean;
     featured: boolean;
     sort_order: number;
+    width_cm: number | null;
+    height_cm: number | null;
+    depth_cm: number | null;
   };
   /** Category ids for this row, or null if the row's form had no category picker. */
   categories: string[] | null;
@@ -76,6 +89,11 @@ export function parseRowEdits(fd: FormData): { rows: RowEdit[]; errors: string[]
       errors.push(`${label}: set a price before marking the original for sale.`);
       ok = false;
     }
+    const dims = { width_cm: parseCm(str(fd, f('w'))), height_cm: parseCm(str(fd, f('h'))), depth_cm: parseCm(str(fd, f('d'))) };
+    if (Object.values(dims).some((v) => Number.isNaN(v))) {
+      errors.push(`${label}: sizes must be numbers of centimetres, like 50 or 50.5.`);
+      ok = false;
+    }
     if (!ok) continue;
     rows.push({
       id,
@@ -87,6 +105,7 @@ export function parseRowEdits(fd: FormData): { rows: RowEdit[]; errors: string[]
         prints_enabled: fd.get(f('prints')) === 'on',
         featured: fd.get(f('featured')) === 'on',
         sort_order: optInt(fd, f('order')) ?? 0,
+        ...dims,
       },
       categories: fd.get(f('cats_present'))
         ? [...new Set(fd.getAll(f('cats')).map(String).filter(isUuid))]
