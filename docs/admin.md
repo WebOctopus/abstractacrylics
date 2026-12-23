@@ -26,8 +26,13 @@ The painting page (`/shop/<web address>`) is built from the artwork's details:
   area, with a wall colour picker. It needs a width and height, and a straight-on photo cropped to
   the painting's edges. For photos uploaded in the admin, make that the **first** photo; the page
   checks it is the same shape as the painting and leaves the preview out if it isn't. The
-  paintings imported from Facebook use the crops listed in `src/data/flat-photos.ts`. The room
+  paintings imported from Facebook use the crops listed in `src/data/flat-photos.ts`. Orange Flowers I
+  and II only have photos that cut off the bottom, so the room view fills that part in and says so.
+  Uploading a full photo as the first photo replaces it. Depth is never needed; each painting's admin
+  page says whether the room view is showing, and why not. The room
   pictures are made by `scripts/rooms/render.py`.
+- **Paintings on paper:** in any category with "paper" in its name, depth is hidden in the shop and the
+  admin, and the default medium "Acrylic on canvas" shows as "Acrylic on paper".
 - **Description:** plain text. Blank line = new paragraph. Lines starting `- ` become the
   "Why you'll love it" list (hidden once sold). `Colours:` and `Style:` lines go in the details table.
 - A painting with no saved description shows starter wording from `src/data/starter-copy.ts`.

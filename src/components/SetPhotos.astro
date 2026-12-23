@@ -5,8 +5,9 @@ import { flatPhoto } from '../lib/rooms';
 interface Props { artworks: Artwork[]; links?: boolean }
 const { artworks, links = false } = Astro.props;
 const flat = artworks.map((a) => (a.width_cm && a.height_cm ? flatPhoto(a.slug, a.images[0]) : null));
-// An uploaded photo might show a room rather than just the painting, so those aren't drawn to scale.
-const toScale = flat.every((f) => f && !f.checkShape);
+// An uploaded photo might show a room rather than just the painting, so those aren't drawn to scale. Filled-in
+// pictures are only for the room view: here the buyer sees the real photo.
+const toScale = flat.every((f) => f && !f.checkShape && !f.filledIn);
 const Tag = links ? 'a' : 'span';
 ---
 <div class:list={['photos', { scaled: toScale }]}>

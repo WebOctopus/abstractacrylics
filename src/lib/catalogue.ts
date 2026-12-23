@@ -3,6 +3,7 @@
  * (the anon role has column-level grants, so select('*') would fail).
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isPaperCategory } from './paper';
 import { imageUrl } from './supabase';
 
 export type OriginalStatus = 'available' | 'reserved' | 'sold' | 'not_for_sale';
@@ -43,8 +44,10 @@ export interface Artwork {
   sort_order: number;
   images: ArtworkImage[];
   prints: PrintOption[];
-  /** Ids of the artwork's active categories (only filled in by listArtworks). */
+  /** Ids of the artwork's active categories. */
   categoryIds: string[];
+  /** In a paper category: depth is left out and the default medium reads "on paper". */
+  onPaper: boolean;
 }
 
 export interface Category {
@@ -60,7 +63,7 @@ const IMAGE_COLUMNS = 'artwork_images(id,storage_path,alt,sort_order)';
 const VARIANT_COLUMNS =
   'print_variants(id,price_pence,active,print_size_id,print_sizes(id,label,width_cm,height_cm,default_price_pence,sort_order,active))';
 
-export const ARTWORK_SELECT = `${ARTWORK_COLUMNS},${IMAGE_COLUMNS},${VARIANT_COLUMNS}`;
+export const ARTWORK_SELECT = `${ARTWORK_COLUMNS},${IMAGE_COLUMNS},${VARIANT_COLUMNS},artwork_categories(category_id,categories(name))`;
 
 /** An original can be bought if it is available, or its checkout hold has lapsed. */
 export function isOriginalAvailable(
@@ -98,7 +101,12 @@ export function mapArtwork(row: any): Artwork {
 
   const categoryIds: string[] = (row.artwork_categories ?? []).map((l: any) => l.category_id);
   const { artwork_images: _i, print_variants: _v, artwork_categories: _c, ...rest } = row;
-  return { ...rest, images, prints, categoryIds };
+  const onPaper = (row.artwork_categories ?? []).some((l: any) => isPaperCategory(l.categories?.name ?? ''));
+  if (onPaper) {
+    rest.depth_cm = null;
+    if (rest.medium === 'Acrylic on canvas') rest.medium = 'Acrylic on paper'; // canvas is only the form's default
+  }
+  return { ...rest, images, prints, categoryIds, onPaper };
 }
 
 export async function listArtworks(
@@ -107,7 +115,7 @@ export async function listArtworks(
 ): Promise<Artwork[]> {
   let q = supabase
     .from('artworks')
-    .select(`${ARTWORK_SELECT},artwork_categories(category_id)`)
+    .select(ARTWORK_SELECT)
     .eq('status', 'published')
     .order('sort_order', { ascending: true })
     .order('published_at', { ascending: false, nullsFirst: false });

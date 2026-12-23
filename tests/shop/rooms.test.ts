@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FLAT_PHOTOS } from '../../src/data/flat-photos';
+import { FILLED_IN_PHOTOS, FLAT_PHOTOS } from '../../src/data/flat-photos';
+import { mapArtwork } from '../../src/lib/catalogue';
 import { ROOMS, fitsWall, flatPhoto, hang, roomImage, sameShape, wallMask } from '../../src/lib/rooms';
 
 describe('hang', () => {
@@ -36,18 +37,28 @@ describe('a set', () => {
 
 describe('photos', () => {
   it('has a file for every room and every prepared crop', () => {
-    const files = [...ROOMS.flatMap((r) => [roomImage(r.id), wallMask(r.id)]), ...[...FLAT_PHOTOS].map((s) => `/artworks/${s}/flat.jpg`)];
+    const files = [...ROOMS.flatMap((r) => [roomImage(r.id), wallMask(r.id)]), ...[...FLAT_PHOTOS].map((s) => `/artworks/${s}/flat.jpg`), ...[...FILLED_IN_PHOTOS].map((s) => `/artworks/${s}/room.jpg`)];
     expect(files.filter((f) => !existsSync(`public${f}`))).toEqual([]);
   });
   it('uses the prepared crop for imported paintings, and nothing when there is none', () => {
     const imported = { storage_path: '/artworks/x/01.jpg', url: '/artworks/x/01.jpg' };
-    expect(flatPhoto('red-and-blue-city', imported)).toEqual({ url: '/artworks/red-and-blue-city/flat.jpg', checkShape: false });
-    expect(flatPhoto('orange-flowers-i', imported)).toBeNull();
+    expect(flatPhoto('red-and-blue-city', imported)).toEqual({ url: '/artworks/red-and-blue-city/flat.jpg', checkShape: false, filledIn: false });
+    expect(flatPhoto('orange-flowers-i', imported)).toMatchObject({ url: '/artworks/orange-flowers-i/room.jpg', filledIn: true });
+    expect(flatPhoto('gold-fronds', imported)).toBeNull();
     expect(flatPhoto('no-photos')).toBeNull();
   });
   it('prefers a new uploaded first photo, once its shape is checked', () => {
-    expect(flatPhoto('red-and-blue-city', { storage_path: 'artworks/1/a.jpg', url: 'https://x/a.jpg' })).toEqual({ url: 'https://x/a.jpg', checkShape: true });
+    expect(flatPhoto('red-and-blue-city', { storage_path: 'artworks/1/a.jpg', url: 'https://x/a.jpg' })).toEqual({ url: 'https://x/a.jpg', checkShape: true, filledIn: false });
     expect(sameShape(0.5, 50, 100)).toBe(true);
     expect(sameShape(1, 50, 100)).toBe(false);
+  });
+});
+
+describe('paintings on paper', () => {
+  const row = (category: string) => ({ title: 'X', medium: 'Acrylic on canvas', depth_cm: 2, artwork_categories: [{ category_id: 'c', categories: { name: category } }] });
+  it('have no depth, and say paper', () => {
+    expect(mapArtwork(row('Acrylics on Paper'))).toMatchObject({ onPaper: true, depth_cm: null, medium: 'Acrylic on paper' });
+    expect(mapArtwork(row('Acrylics on Canvas'))).toMatchObject({ onPaper: false, depth_cm: 2, medium: 'Acrylic on canvas' });
+    expect(mapArtwork({ ...row('Acrylics on Paper'), medium: 'Ink on card' }).medium).toBe('Ink on card');
   });
 });
