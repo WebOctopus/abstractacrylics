@@ -1,14 +1,20 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import StoryVideo from '../components/StoryVideo.astro';
 ---
-<Layout title="About the artist" description="About Jamie Scott, the artist behind Abstract Acrylics, and the process.">
+<Layout title="About the artist" description="Meet Jamie Scott, the abstract artist behind Abstract Acrylics: from DJing and record labels to acrylic painting. Read the story and watch the short documentary.">
   <section class="section">
     <div class="container prose">
       <p class="eyebrow">About</p>
-      <h1>Colour, texture and movement.</h1>
-      <!-- PLACEHOLDER COPY: replace with Jamie's own story (from facebook.com/jaysacrylicsuk). -->
-      <p>Abstract Acrylics is the studio of Jamie Scott, a UK-based painter working in layered, high-energy acrylic. Each painting is built up over many sessions with brush, knife and pour, so no two pieces are ever alike.</p>
-      <p>Originally known as JS Acrylics, the studio has a new home at abstractacrylics.co.uk, where you can buy original paintings and museum-quality prints directly from the artist.</p>
+      <h1>I had never touched paint until the pandemic hit.</h1>
+      <!-- Jamie's story, from the write-up on youtube.com/@jaysacrylics4263 and the video description. -->
+      <p class="intro">Hello, I'm Jamie Scott, though you may know me as Jay from Jay's Acrylics. I'm an abstract artist, originally from Essex and now living in the North of England.</p>
+      <p>I've always been into the arts. As a kid I found solace in music, and I started DJing when I was around 13. I spent most of my weekends in record shops, sifting through vinyl and looking at the funky artwork, from the 60s and 70s all the way through to 90s dance music.</p>
+      <p>I went from bedroom DJ to bedroom producer, and had a stab at running my own record labels throughout my 20s. That's where I learned to use graphic tools, creating the artwork for the labels' releases.</p>
+      <p>Then came the pandemic, and I picked up paint for the first time. Now I pour, layer and splash acrylic to make pieces that stir a feeling or bring back a memory. No two are ever alike, and I hope they inspire others on their own art journey too.</p>
+      <h2 id="interview">Watch my story</h2>
+      <StoryVideo videoId="-rE2luHrj0c" title="Jamie Scott, abstract artist: short documentary and resin pour" poster="/artworks/ocean-gold/01.jpg" />
+      <p class="muted">A short documentary on my influences and how I work, plus a video of me creating a 50 x 50cm resin painting. Filmed by <a href="https://www.rollmotion.co.uk/" rel="noopener" target="_blank">Roll Motion</a>. <a href="https://www.youtube.com/@jaysacrylics4263" rel="noopener" target="_blank">See more on my YouTube channel</a>.</p>
       <h2>Commissions</h2>
       <p>Looking for a particular size or colour palette for your space? Commissions are welcome. <a href="/contact">Get in touch</a> with a few details and we'll talk it through.</p>
       <p><a href="https://www.facebook.com/jaysacrylicsuk" rel="noopener" target="_blank">Follow new work on Facebook →</a></p>
@@ -17,5 +23,7 @@ import Layout from '../layouts/Layout.astro';
 </Layout>
 <style>
   .prose { max-width: 720px; }
+  .intro { font-size: 1.15rem; }
+  #interview { scroll-margin-top: 96px; }
   .prose h2 { margin-top: 2.5rem; }
 </style>

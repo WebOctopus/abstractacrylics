@@ -1,0 +1,41 @@
+---
+/**
+ * Jamie's short documentary on YouTube. Nothing is loaded from YouTube until the
+ * visitor presses play; without JavaScript the button opens it on YouTube.
+ */
+interface Props { videoId: string; title: string; poster: string }
+const { videoId, title, poster } = Astro.props;
+---
+<div class="video" data-video={videoId} data-title={title}>
+  <a href={`https://www.youtube.com/watch?v=${videoId}`} target="_blank" rel="noopener" aria-label={`Play video: ${title}`}>
+    <img src={poster} alt="" loading="lazy" decoding="async" />
+    <span class="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>Watch the video</span>
+  </a>
+</div>
+<script>
+  document.querySelectorAll<HTMLElement>('[data-video]').forEach((box) => {
+    box.querySelector('a')!.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      const frame = document.createElement('iframe');
+      frame.src = `https://www.youtube-nocookie.com/embed/${box.dataset.video}?autoplay=1&rel=0`;
+      frame.title = box.dataset.title!;
+      frame.allow = 'accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen';
+      frame.referrerPolicy = 'strict-origin-when-cross-origin';
+      frame.allowFullscreen = true;
+      box.replaceChildren(frame);
+      frame.focus();
+    });
+  });
+</script>
+<style>
+  .video { position: relative; aspect-ratio: 16 / 9; background: #0d1330; border-radius: var(--radius); overflow: hidden; }
+  .video a { position: absolute; inset: 0; display: grid; place-items: center; color: var(--white); text-decoration: none; }
+  .video img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .video a::before { content: ''; position: absolute; inset: 0; z-index: 1; background: rgba(10, 14, 38, 0.45); transition: background 0.15s; }
+  .video a:hover::before { background: rgba(10, 14, 38, 0.3); }
+  .video a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+  .play { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 0.6rem; padding: 0.85rem 1.5rem 0.85rem 1.1rem; border-radius: 999px; background: var(--white); color: var(--ink); font-weight: 600; }
+  .play svg { width: 24px; height: 24px; fill: var(--accent); }
+  .video :global(iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+</style>

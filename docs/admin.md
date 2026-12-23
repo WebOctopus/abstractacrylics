@@ -8,7 +8,7 @@ The shop admin lives at `/admin` (e.g. https://abstractacrylics.co.uk/admin).
 |---|---|
 | `/admin` | Dashboard: counts of artworks, drafts, originals for sale, paid orders to pack |
 | `/admin/artworks` | Spreadsheet-style list. Edit title, categories, shop status, original status and price, prints, featured and order straight in the table, then **Save changes** (or Enter). Tick rows (shift-click for a range, or the header box for all) and use **Bulk actions**: publish, move to draft, feature, prints on/off, offer all print sizes, original for sale / not for sale / sold, set price, add to / remove from category, delete. Filter by status, category, original, featured, no price; sort by title, status, price or order |
-| `/admin/categories` | Painting categories (name, web address, description, order, shown on shop). Paintings can be in several. Active categories with published paintings appear as filters on `/shop` |
+| `/admin/categories` | Painting categories (name, web address, description, order, shown on shop). Paintings can be in several. Active categories with published paintings appear as filters on `/shop` and as pills on the home page, between For Sale and Featured |
 | `/admin/artworks/new` | Add an artwork (then add photos and print options on its page) |
 | `/admin/artworks/<id>` | Edit details, categories, original price and status, upload/reorder/remove photos, choose print sizes and per-artwork price overrides, delete |
 | `/admin/print-sizes` | Print sizes with default prices; untick Active to stop offering a size |
