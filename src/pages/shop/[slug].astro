@@ -52,7 +52,7 @@ const askUrl = `/contact?artwork=${encodeURIComponent(a.title)}`;
 const size = formatSizeBoth(a.width_cm, a.height_cm);
 const hasSize = Boolean(a.width_cm && a.height_cm);
 // The room preview needs a real size and a photo of just the painting.
-const roomPhoto = hasSize ? flatPhoto(a.slug, main) : null;
+const roomPhoto = hasSize ? flatPhoto(a, main) : null;
 const specs = [
   ['Artist', 'Jamie Scott'],
   ['Type', 'Original painting, one of a kind'],

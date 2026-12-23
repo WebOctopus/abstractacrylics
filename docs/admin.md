@@ -24,11 +24,11 @@ The painting page (`/shop/<web address>`) is built from the artwork's details:
   square). Until then it says "Ask me for the exact size".
 - **See it in your home:** shows the painting to scale in a living room, bedroom, kitchen and dining
   area, with a wall colour picker. It needs a width and height, and a straight-on photo cropped to
-  the painting's edges. For photos uploaded in the admin, make that the **first** photo; the page
-  checks it is the same shape as the painting and leaves the preview out if it isn't. The
-  paintings imported from Facebook use the crops listed in `src/data/flat-photos.ts`. Orange Flowers I
-  and II only have photos that cut off the bottom, so the room view fills that part in and says so.
-  Uploading a full photo as the first photo replaces it. Depth is never needed; each painting's admin
+  the painting's edges, which must be the **first** photo. Press **Crop** on the photo to make one (see
+  Photos below). A first photo that isn't the shape of the painting is never used. The paintings
+  imported from Facebook then fall back to the crops listed in `src/data/flat-photos.ts`; others have no
+  room view. Orange Flowers I and II only have photos that cut off the bottom, so the room view fills
+  that part in and says so, until a full photo, cropped to the painting, is made the first photo. Depth is never needed; each painting's admin
   page says whether the room view is showing, and why not. The room
   pictures are made by `scripts/rooms/render.py`.
 - **Paintings on paper:** in any category with "paper" in its name, depth is hidden in the shop and the
@@ -38,6 +38,18 @@ The painting page (`/shop/<web address>`) is built from the artwork's details:
 - A painting with no saved description shows starter wording from `src/data/starter-copy.ts`.
   Anything saved in the admin replaces it.
 - **Delivery price** comes from the UK rate for originals in `/admin/shipping`.
+
+## Photos
+
+- Every photo has a **Crop** button, and the same window opens for each new photo before it uploads. Drag
+  the four corners onto the corners of the painting; a photo taken at an angle is straightened.
+- "Match the painting's shape" makes the crop exactly the shape of the saved width and height. It ticks
+  itself when the area is within 15% of that shape. Ticking it for a photo that cuts off part of the
+  painting would stretch the picture, and the window says so.
+- The original is always kept: **Crop** starts from it again, and **Undo crop** goes back to it. A crop is
+  a new file at `artworks/<artwork_id>/crops/<original>/<width>x<height>-<random id>.jpg`, so the path says
+  what it was made from and its shape (`src/lib/crop.ts`). Nothing extra is stored in the database.
+  Removing a photo removes the crop and its original.
 
 ## Sets
 

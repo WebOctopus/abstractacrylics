@@ -36,21 +36,28 @@ describe('a set', () => {
 });
 
 describe('photos', () => {
+  const a4 = (slug: string) => ({ slug, width_cm: 21, height_cm: 29.7 });
   it('has a file for every room and every prepared crop', () => {
     const files = [...ROOMS.flatMap((r) => [roomImage(r.id), wallMask(r.id)]), ...[...FLAT_PHOTOS].map((s) => `/artworks/${s}/flat.jpg`), ...[...FILLED_IN_PHOTOS].map((s) => `/artworks/${s}/room.jpg`)];
     expect(files.filter((f) => !existsSync(`public${f}`))).toEqual([]);
   });
   it('uses the prepared crop for imported paintings, and nothing when there is none', () => {
     const imported = { storage_path: '/artworks/x/01.jpg', url: '/artworks/x/01.jpg' };
-    expect(flatPhoto('red-and-blue-city', imported)).toEqual({ url: '/artworks/red-and-blue-city/flat.jpg', checkShape: false, filledIn: false });
-    expect(flatPhoto('orange-flowers-i', imported)).toMatchObject({ url: '/artworks/orange-flowers-i/room.jpg', filledIn: true });
-    expect(flatPhoto('gold-fronds', imported)).toBeNull();
-    expect(flatPhoto('no-photos')).toBeNull();
+    expect(flatPhoto(a4('red-and-blue-city'), imported)).toEqual({ url: '/artworks/red-and-blue-city/flat.jpg', checkShape: false, filledIn: false });
+    expect(flatPhoto(a4('orange-flowers-i'), imported)).toMatchObject({ url: '/artworks/orange-flowers-i/room.jpg', filledIn: true });
+    expect(flatPhoto(a4('gold-fronds'), imported)).toBeNull();
+    expect(flatPhoto(a4('no-photos'))).toBeNull();
   });
   it('prefers a new uploaded first photo, once its shape is checked', () => {
-    expect(flatPhoto('red-and-blue-city', { storage_path: 'artworks/1/a.jpg', url: 'https://x/a.jpg' })).toEqual({ url: 'https://x/a.jpg', checkShape: true, filledIn: false });
+    expect(flatPhoto(a4('red-and-blue-city'), { storage_path: 'artworks/1/a.jpg', url: 'https://x/a.jpg' })).toEqual({ url: 'https://x/a.jpg', checkShape: true, filledIn: false });
     expect(sameShape(0.5, 50, 100)).toBe(true);
     expect(sameShape(1, 50, 100)).toBe(false);
+  });
+  it('uses a crop made in the admin if it is the shape of the painting, or else the prepared photo', () => {
+    const crop = (size: string) => ({ storage_path: `artworks/1/crops/site/artworks/x/01.jpg/${size}-ab.jpg`, url: 'https://x/crop.jpg' });
+    expect(flatPhoto(a4('orange-flowers-i'), crop('210x297'))).toEqual({ url: 'https://x/crop.jpg', checkShape: false, filledIn: false });
+    expect(flatPhoto(a4('orange-flowers-i'), crop('340x390'))).toMatchObject({ url: '/artworks/orange-flowers-i/room.jpg', filledIn: true });
+    expect(flatPhoto(a4('gold-fronds'), crop('340x390'))).toBeNull();
   });
 });
 

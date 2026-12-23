@@ -4,7 +4,8 @@ import { requireAdmin } from '../../../lib/admin/auth';
 import { dbMessage } from '../../../lib/admin/artworks';
 import { penceToPounds, poundsToPence, str } from '../../../lib/admin/form';
 import { BULK_ACTIONS, isBulkAction, parseCm, selectedIds, parseRowEdits, diffLinks, isUuid, SORTS, parseSort } from '../../../lib/admin/bulk';
-import { IMAGE_BUCKET, imageUrl, isBucketPath } from '../../../lib/supabase';
+import { bucketFiles } from '../../../lib/crop';
+import { IMAGE_BUCKET, imageUrl } from '../../../lib/supabase';
 import { isPaperCategory } from '../../../lib/paper';
 export const prerender = false;
 
@@ -159,7 +160,7 @@ if (Astro.request.method === 'POST') {
           const { data: imgs } = await supabase.from('artwork_images').select('storage_path').in('artwork_id', ids);
           const { error } = await supabase.from('artworks').delete().in('id', ids);
           if (error) { errors = [dbMessage(error)]; break; }
-          const bucketPaths = (imgs ?? []).map((i) => i.storage_path).filter(isBucketPath);
+          const bucketPaths = (imgs ?? []).flatMap((i) => bucketFiles(i.storage_path));
           if (bucketPaths.length) await supabase.storage.from(IMAGE_BUCKET).remove(bucketPaths);
           res = back('saved', `Deleted ${n}.`);
           break;
