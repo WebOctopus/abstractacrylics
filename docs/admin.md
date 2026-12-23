@@ -19,8 +19,14 @@ The shop admin lives at `/admin` (e.g. https://abstractacrylics.co.uk/admin).
 
 The painting page (`/shop/<web address>`) is built from the artwork's details:
 
-- **Size:** fill in width and height in cm. The page adds inches, the shape (portrait, landscape or
-  square) and a to-scale drawing above a sofa. Until then it says "Ask me for the exact size".
+- **Size:** fill in width and height in cm. The page adds inches and the shape (portrait, landscape or
+  square). Until then it says "Ask me for the exact size".
+- **See it in your home:** shows the painting to scale in a living room, bedroom, kitchen and dining
+  area, with a wall colour picker. It needs a width and height, and a straight-on photo cropped to
+  the painting's edges. For photos uploaded in the admin, make that the **first** photo; the page
+  checks it is the same shape as the painting and leaves the preview out if it isn't. The
+  paintings imported from Facebook use the crops listed in `src/data/flat-photos.ts`. The room
+  pictures are made by `scripts/rooms/render.py`.
 - **Description:** plain text. Blank line = new paragraph. Lines starting `- ` become the
   "Why you'll love it" list (hidden once sold). `Colours:` and `Style:` lines go in the details table.
 - A painting with no saved description shows starter wording from `src/data/starter-copy.ts`.
