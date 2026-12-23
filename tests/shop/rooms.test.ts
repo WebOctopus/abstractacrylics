@@ -1,21 +1,36 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FLAT_PHOTOS } from '../../src/data/flat-photos';
-import { ROOMS, flatPhoto, hang, roomImage, sameShape, wallMask } from '../../src/lib/rooms';
+import { ROOMS, fitsWall, flatPhoto, hang, roomImage, sameShape, wallMask } from '../../src/lib/rooms';
 
 describe('hang', () => {
   it('keeps the painting to scale and centred', () => {
-    const p = hang(50, 100, ROOMS[0]);
+    const p = hang([{ widthCm: 50, heightCm: 100 }], ROOMS[0])[0];
     expect(p.width).toBeCloseTo(12.5); // 50 of 400 cm
     expect(p.height).toBeCloseTo(33.33, 1); // 100 of 300 cm
     expect(p.left).toBeCloseTo(43.75);
   });
   it('hangs small paintings at eye level and tall ones just above the furniture', () => {
-    expect(hang(40, 40, { clear: 108 }).top).toBeCloseTo(((258 - 170) / 300) * 100);
-    expect(hang(50, 100, { clear: 125 }).top).toBeCloseTo(((258 - 225) / 300) * 100);
+    expect(hang([{ widthCm: 40, heightCm: 40 }], { clear: 108 })[0].top).toBeCloseTo(((258 - 170) / 300) * 100);
+    expect(hang([{ widthCm: 50, heightCm: 100 }], { clear: 125 })[0].top).toBeCloseTo(((258 - 225) / 300) * 100);
   });
   it('never pushes a very tall painting into the ceiling', () => {
-    expect(hang(100, 180, { clear: 125 }).top).toBeCloseTo(((258 - 248) / 300) * 100);
+    expect(hang([{ widthCm: 100, heightCm: 180 }], { clear: 125 })[0].top).toBeCloseTo(((258 - 248) / 300) * 100);
+  });
+});
+
+describe('a set', () => {
+  it('hangs side by side in order, centred, 8 cm apart and with middles in line', () => {
+    const [a, b] = hang([{ widthCm: 50, heightCm: 100 }, { widthCm: 60, heightCm: 80 }], ROOMS[0]);
+    expect(a.left).toBeCloseTo(((400 - 118) / 2 / 400) * 100);
+    expect(b.left - (a.left + a.width)).toBeCloseTo(2); // 8 of 400 cm
+    expect(a.left + (b.left + b.width)).toBeCloseTo(100);
+    expect(a.top + a.height / 2).toBeCloseTo(b.top + b.height / 2);
+  });
+  it('knows when the paintings are too wide for the wall', () => {
+    const wide = { widthCm: 150, heightCm: 100 };
+    expect(fitsWall([wide, wide])).toBe(true);
+    expect(fitsWall([wide, wide, wide])).toBe(false);
   });
 });
 

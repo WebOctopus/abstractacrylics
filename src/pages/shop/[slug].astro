@@ -8,11 +8,13 @@ import { formatPence, formatSizeBoth, orientation } from '../../lib/format';
 import { descriptionFor, parseDescription, summarise } from '../../lib/painting-copy';
 import { flatPhoto } from '../../lib/rooms';
 import { quoteShipping, type ShippingQuote } from '../../lib/pricing';
+import { countWord, listAvailableSets, type ArtworkSet } from '../../lib/sets';
 
 const { slug } = Astro.params;
 let artwork: Artwork | null = null;
 let others: Artwork[] = [];
 let delivery: ShippingQuote | null = null;
+let sets: ArtworkSet[] = [];
 if (isSupabaseConfigured() && slug) {
   const client = createPublicClient();
   try {
@@ -21,15 +23,18 @@ if (isSupabaseConfigured() && slug) {
     console.error('Product: could not load artwork', e);
   }
   if (artwork) {
-    // Extras: the page still works if either of these fails.
-    const [list, quote] = await Promise.allSettled([
+    // Extras: the page still works if any of these fail.
+    const [list, quote, allSets] = await Promise.allSettled([
       listArtworks(client),
       quoteShipping(client, [{ kind: 'original', quantity: 1 }], 'uk'),
+      listAvailableSets(client),
     ]);
     if (list.status === 'fulfilled') others = list.value;
     else console.error('Product: could not load other paintings', list.reason);
     if (quote.status === 'fulfilled') delivery = quote.value;
     else console.error('Product: could not load delivery price', quote.reason);
+    if (allSets.status === 'fulfilled') sets = allSets.value.filter((s) => s.artworks.some((x) => x.id === artwork!.id));
+    else console.error('Product: could not load sets', allSets.reason);
   }
 }
 if (!artwork) {
@@ -105,6 +110,14 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, sta
               <p class="small">There is only one. When it's gone, it's gone.</p>
             </div>
           )}
+
+          {sets.map((s) => (
+            <div class="option">
+              <h2>Looks great with {s.artworks.filter((x) => x.id !== a.id).map((x) => x.title).join(' and ')}</h2>
+              <p>Buy the set of {countWord(s.artworks.length)}, “{s.title}”, for <strong>{formatPence(s.pricePence)}</strong>.</p>
+              <a class="btn btn-outline" href={`/shop/sets/${s.slug}`}>See them together</a>
+            </div>
+          ))}
 
           {sold && (
             <div class="option">
@@ -201,7 +214,7 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, sta
   </section>
 
   {roomPhoto && a.width_cm && a.height_cm && (
-    <RoomPreview title={a.title} photo={roomPhoto.url} checkShape={roomPhoto.checkShape} widthCm={a.width_cm} heightCm={a.height_cm} depthCm={a.depth_cm} size={size} />
+    <RoomPreview title={a.title} paintings={[{ photo: roomPhoto.url, checkShape: roomPhoto.checkShape, widthCm: a.width_cm, heightCm: a.height_cm, depthCm: a.depth_cm }]} size={size} />
   )}
 
   <section class="why">

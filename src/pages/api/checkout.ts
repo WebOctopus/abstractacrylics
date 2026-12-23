@@ -38,7 +38,7 @@ export const POST: APIRoute = async ({ request }) => {
     const cart = await priceCart(db, items, region);
 
     // Hold any originals so nobody else can buy them while this customer pays.
-    const originalIds = cart.lines.filter((l) => l.kind === 'original').map((l) => l.artworkId);
+    const originalIds = cart.lines.flatMap((l) => l.parts?.map((p) => p.artworkId) ?? (l.kind === 'original' ? [l.artworkId] : []));
     const holdUntil = new Date(Date.now() + HOLD_MINUTES * 60_000);
     if (originalIds.length && !(await reserveOriginals(originalIds, orderRef, holdUntil))) {
       return json(409, { error: 'Sorry, one of the originals in your basket has just been reserved by someone else.' });
@@ -61,16 +61,19 @@ export const POST: APIRoute = async ({ request }) => {
     orderSaved = true;
 
     const { error: itemsErr } = await db.from('order_items').insert(
-      cart.lines.map((l) => ({
-        order_id: orderRef,
-        artwork_id: l.artworkId,
-        print_variant_id: l.printVariantId,
-        kind: l.kind,
-        title: l.title,
-        variant_label: l.variantLabel,
-        unit_price_pence: l.unitPricePence,
-        quantity: l.quantity,
-      })),
+      cart.lines.flatMap((l) =>
+        // A set is saved as its paintings, so each one is held, sold and packed like any other original.
+        (l.parts ?? [{ artworkId: l.artworkId, title: l.title, pricePence: l.unitPricePence }]).map((p) => ({
+          order_id: orderRef,
+          artwork_id: p.artworkId,
+          print_variant_id: l.printVariantId,
+          kind: l.kind === 'print' ? 'print' : 'original',
+          title: l.kind === 'set' ? `${p.title} (from the set "${l.title}")` : p.title,
+          variant_label: l.kind === 'set' ? 'Original painting' : l.variantLabel,
+          unit_price_pence: p.pricePence,
+          quantity: l.quantity,
+        })),
+      ),
     );
     if (itemsErr) throw itemsErr;
 

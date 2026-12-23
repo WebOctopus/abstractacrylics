@@ -30,16 +30,37 @@ export const WALLS = [
 export const roomImage = (id: string) => `/rooms/${id}.webp`;
 export const wallMask = (id: string) => `/rooms/${id}-wall.webp`;
 
-/** Where the painting goes in the room picture, to scale, as percentages of the picture. */
-export function hang(widthCm: number, heightCm: number, room: Pick<Room, 'clear'>) {
-  const wanted = Math.max(room.clear, EYE_LEVEL - heightCm / 2);
-  const bottom = Math.min(wanted, HIGHEST - heightCm);
-  return {
-    left: ((FRAME.width - widthCm) / 2 / FRAME.width) * 100,
-    top: ((FRAME.top - bottom - heightCm) / FRAME.height) * 100,
-    width: (widthCm / FRAME.width) * 100,
-    height: (heightCm / FRAME.height) * 100,
-  };
+/** Space between the paintings of a set. */
+export const GAP = 8;
+/** Widest row of paintings the picture has room for. */
+const WIDEST = 370;
+
+export interface WallSize { widthCm: number; heightCm: number }
+
+const rowWidth = (paintings: WallSize[]) => paintings.reduce((sum, p) => sum + p.widthCm, GAP * (paintings.length - 1));
+
+/** False if the paintings, side by side, are wider than the wall in the picture. */
+export const fitsWall = (paintings: WallSize[]) => rowWidth(paintings) <= WIDEST;
+
+/**
+ * Where paintings go in the room picture, to scale, as percentages of the picture.
+ * They hang side by side in the order given, with their middles in line.
+ */
+export function hang(paintings: WallSize[], room: Pick<Room, 'clear'>) {
+  const tallest = Math.max(...paintings.map((p) => p.heightCm));
+  const wanted = Math.max(room.clear, EYE_LEVEL - tallest / 2);
+  const middle = Math.min(wanted, HIGHEST - tallest) + tallest / 2;
+  let x = (FRAME.width - rowWidth(paintings)) / 2;
+  return paintings.map(({ widthCm, heightCm }) => {
+    const left = x;
+    x += widthCm + GAP;
+    return {
+      left: (left / FRAME.width) * 100,
+      top: ((FRAME.top - middle - heightCm / 2) / FRAME.height) * 100,
+      width: (widthCm / FRAME.width) * 100,
+      height: (heightCm / FRAME.height) * 100,
+    };
+  });
 }
 
 /**

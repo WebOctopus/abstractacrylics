@@ -1,0 +1,201 @@
+---
+/** Make a set (/admin/sets/new, optionally ?art=<id>&art=<id>) or edit one (/admin/sets/<id>). */
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import { requireAdmin } from '../../../lib/admin/auth';
+import { dbMessage } from '../../../lib/admin/artworks';
+import { isUuid } from '../../../lib/admin/bulk';
+import { penceToPounds, str, withMsg } from '../../../lib/admin/form';
+import { parseSet, roomProblem, setProblem } from '../../../lib/admin/sets';
+import { mapSet, SET_SELECT } from '../../../lib/sets';
+import { imageUrl } from '../../../lib/supabase';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+const id = Astro.params.id ?? '';
+const isNew = id === 'new';
+if (!isNew && !isUuid(id)) return Astro.redirect('/admin/sets', 303);
+
+let errors: string[] = [];
+let posted: ReturnType<typeof parseSet> | null = null;
+const setMessage = (e: { code?: string; message: string }) =>
+  e.code === '23505' ? 'Another set already uses that web address. Choose a different one.' : dbMessage(e);
+
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  if (str(fd, '_action') === 'delete' && !isNew) {
+    const { error } = await supabase.from('artwork_sets').delete().eq('id', id);
+    if (error) errors = [setMessage(error)];
+    else return Astro.redirect(withMsg('/admin/sets', 'saved', 'Set deleted. Its paintings are untouched.'), 303);
+  } else {
+    posted = parseSet(fd);
+    errors = posted.errors;
+    if (!errors.length) {
+      const { values, artworkIds } = posted;
+      const saved = isNew
+        ? await supabase.from('artwork_sets').insert(values).select('id').single()
+        : await supabase.from('artwork_sets').update(values).eq('id', id).select('id').single();
+      if (saved.error) errors = [setMessage(saved.error)];
+      else {
+        const setId: string = saved.data.id;
+        const items = await supabase.from('artwork_set_items')
+          .upsert(artworkIds.map((artwork_id, position) => ({ set_id: setId, artwork_id, position })), { onConflict: 'set_id,artwork_id' });
+        const removed = items.error ? items
+          : await supabase.from('artwork_set_items').delete().eq('set_id', setId).not('artwork_id', 'in', `(${artworkIds.join(',')})`);
+        if (removed.error) {
+          errors = [setMessage(removed.error)];
+          if (isNew) await supabase.from('artwork_sets').delete().eq('id', setId); // don't leave an empty set behind
+        } else return Astro.redirect(withMsg(`/admin/sets/${setId}`, 'saved', 'Set saved.'), 303);
+      }
+    }
+  }
+}
+
+const [{ data: row, error: loadError }, { data: artworks }] = await Promise.all([
+  isNew ? { data: null, error: null } : supabase.from('artwork_sets').select(`${SET_SELECT},items:artwork_set_items(artwork_id,position)`).eq('id', id).maybeSingle(),
+  supabase.from('artworks').select('id,title,status,original_status,original_price_pence,artwork_images(storage_path,sort_order)').order('title'),
+]);
+if (!isNew && !row && !loadError) return Astro.redirect(withMsg('/admin/sets', 'error', 'That set no longer exists.'), 303);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const saved = row as any;
+const set = saved ? mapSet(saved) : null;
+const v = posted?.values ?? saved ?? { title: '', slug: '', description: '', price_pence: null, sort_order: 0, active: true };
+const chosen: string[] = posted?.artworkIds
+  ?? saved?.items.sort((a: any, b: any) => a.position - b.position).map((i: any) => i.artwork_id)
+  ?? Astro.url.searchParams.getAll('art').filter(isUuid);
+const problem = set && setProblem(set);
+const room = set && roomProblem(set);
+
+const paintings = (artworks ?? []).map((a) => ({
+  id: a.id as string,
+  title: a.title as string,
+  price: (a.original_price_pence ?? 0) as number,
+  thumb: imageUrl([...a.artwork_images].sort((x, y) => x.sort_order - y.sort_order)[0]?.storage_path) ?? '',
+  note: a.status !== 'published' ? 'Draft' : a.original_status === 'sold' ? 'Sold' : a.original_status !== 'available' || !a.original_price_pence ? 'Not for sale' : `£${penceToPounds(a.original_price_pence)}`,
+  ready: a.status === 'published' && a.original_status === 'available' && !!a.original_price_pence,
+}))
+  .sort((a, b) => Number(b.ready) - Number(a.ready)); // paintings that can be sold now come first
+---
+<AdminLayout title={isNew ? 'Make a set' : v.title} email={user.email}>
+  <p><a href="/admin/sets">← All sets</a></p>
+  <h1>{isNew ? 'Make a set' : v.title}</h1>
+  {loadError && <p class="flash err">Could not load this set: {loadError.message}</p>}
+  {errors.length > 0 && <div class="flash err" role="alert">{errors.map((e) => <div>{e}</div>)}</div>}
+  {set && !errors.length && (
+    <div class="card">
+      {problem
+        ? <p><strong>Not in the shop:</strong> {problem}.</p>
+        : <p><strong>For sale.</strong> <a href={`/shop/sets/${set.slug}`} target="_blank" rel="noopener">See it in the shop ↗</a></p>}
+      {room && <p class="muted">To show the room view on this set, {room}.</p>}
+    </div>
+  )}
+
+  <form method="post" data-set-form>
+    <input type="hidden" name="_action" value="save" />
+    <div class="card">
+      <h2>Paintings</h2>
+      <p class="muted" data-empty>Click two or more paintings below.</p>
+      <div class="strip" data-strip></div>
+      <p class="muted" data-order-note>This is the order they hang in, left to right. Use the arrows to swap them.</p>
+      <div class="field"><label for="find">Find a painting</label><input id="find" type="text" autocomplete="off" data-find /></div>
+      <div class="choices">
+        {paintings.map((p) => (
+          <button type="button" class="choice" aria-pressed="false" data-id={p.id} data-title={p.title} data-price={p.price} data-thumb={p.thumb}>
+            <img src={p.thumb} alt="" loading="lazy" /><strong>{p.title}</strong><span class="muted">{p.note}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+    <div class="card">
+      <h2>Details</h2>
+      <div class="grid">
+        <div class="field"><label for="title">Name</label><input id="title" name="title" type="text" required value={v.title} placeholder="e.g. City Nights Pair" /></div>
+        <div class="field"><label for="price">Set price £ <span class="hint" data-total></span></label><input id="price" name="price" type="text" inputmode="decimal" required value={penceToPounds(v.price_pence || null)} /></div>
+        <div class="field"><label for="slug">Web address <span class="hint">(optional)</span></label><input id="slug" name="slug" type="text" pattern="[a-z0-9-]*" value={v.slug} /></div>
+        <div class="field"><label for="sort_order">Order <span class="hint">(lower first)</span></label><input id="sort_order" name="sort_order" type="number" value={v.sort_order} /></div>
+      </div>
+      <div class="field"><label for="description">Description <span class="hint">(optional)</span></label><textarea id="description" name="description">{v.description ?? ''}</textarea></div>
+      <div class="row">
+        <label class="check"><input type="checkbox" name="active" checked={v.active} /> Show in the shop</label>
+        <button type="submit">Save set</button>
+      </div>
+    </div>
+  </form>
+  {!isNew && (
+    <form method="post" data-delete>
+      <input type="hidden" name="_action" value="delete" />
+      <button class="danger" type="submit">Delete this set</button> <span class="muted">The paintings are not deleted.</span>
+    </form>
+  )}
+  <script type="application/json" id="chosen" set:html={JSON.stringify(chosen)} />
+</AdminLayout>
+
+<script>
+  const find = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
+  const choices = [...document.querySelectorAll<HTMLButtonElement>('.choice')];
+  const byId = new Map(choices.map((c) => [c.dataset.id!, c]));
+  const strip = find('[data-strip]');
+  let chosen = (JSON.parse(find('#chosen').textContent!) as string[]).filter((id) => byId.has(id));
+
+  const button = (text: string, label: string, disabled: boolean, onClick: () => void) => {
+    const b = document.createElement('button');
+    Object.assign(b, { type: 'button', className: 'secondary small', textContent: text, disabled });
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  const swap = (i: number, j: number) => { [chosen[i], chosen[j]] = [chosen[j], chosen[i]]; draw(); };
+  const toggle = (id: string) => { chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]; draw(); };
+
+  function draw() {
+    choices.forEach((c) => c.setAttribute('aria-pressed', String(chosen.includes(c.dataset.id!))));
+    strip.replaceChildren(...chosen.map((id, i) => {
+      const { title = '', thumb = '' } = byId.get(id)!.dataset;
+      const box = document.createElement('div');
+      const input = Object.assign(document.createElement('input'), { type: 'hidden', name: 'artwork', value: id });
+      const img = Object.assign(document.createElement('img'), { src: thumb, alt: '' });
+      const name = Object.assign(document.createElement('strong'), { textContent: title });
+      const row = document.createElement('div');
+      row.append(
+        button('←', `Move ${title} left`, i === 0, () => swap(i, i - 1)),
+        button('→', `Move ${title} right`, i === chosen.length - 1, () => swap(i, i + 1)),
+        button('✕', `Take ${title} out of the set`, false, () => toggle(id)),
+      );
+      box.append(input, img, name, row);
+      return box;
+    }));
+    const total = chosen.reduce((sum, id) => sum + Number(byId.get(id)!.dataset.price), 0);
+    find('[data-total]').textContent = total ? `(£${(total / 100).toFixed(2)} bought separately)` : '';
+    find('[data-empty]').hidden = chosen.length > 0;
+    find('[data-order-note]').hidden = chosen.length < 2;
+  }
+  choices.forEach((c) => c.addEventListener('click', () => toggle(c.dataset.id!)));
+  const search = find<HTMLInputElement>('[data-find]');
+  search.addEventListener('input', () => {
+    const q = search.value.trim().toLowerCase();
+    choices.forEach((c) => { c.hidden = !c.dataset.title!.toLowerCase().includes(q); });
+  });
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  find('[data-set-form]').addEventListener('submit', (e) => {
+    if (chosen.length >= 2) return;
+    e.preventDefault();
+    alert('Choose at least two paintings.');
+  });
+  document.querySelector('[data-delete]')?.addEventListener('submit', (e) => {
+    if (!confirm('Delete this set? The paintings in it are not deleted.')) e.preventDefault();
+  });
+  draw();
+</script>
+
+<style is:global>
+  [data-set-form] [hidden] { display: none; }
+  .strip { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+  .strip > div { width: 150px; display: grid; gap: 0.4rem; font-size: 0.85rem; }
+  .strip img { width: 150px; height: 150px; object-fit: contain; background: #eee; border-radius: 6px; }
+  .choices { display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); max-height: 26rem; overflow: auto; padding: 3px; }
+  button.choice { display: grid; gap: 0.2rem; align-content: start; padding: 0.4rem; text-align: left; font-size: 0.8rem; font-weight: 400; background: #fff; color: var(--ink); border-color: var(--line); }
+  button.choice img { width: 100%; aspect-ratio: 1; object-fit: cover; background: #eee; border-radius: 4px; }
+  button.choice[aria-pressed='true'] { outline: 3px solid var(--accent); }
+</style>

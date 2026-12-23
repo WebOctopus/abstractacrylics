@@ -1,26 +1,34 @@
 ---
-/** "See it in your home": the painting, to scale, in four rooms with a wall colour picker. */
-import { ROOMS, WALLS, hang, roomImage, wallMask } from '../lib/rooms';
-interface Props { title: string; photo: string; checkShape: boolean; widthCm: number; heightCm: number; depthCm: number | null; size: string }
-const { title, photo, checkShape, widthCm: w, heightCm: h, depthCm, size } = Astro.props;
+/** "See it in your home": one painting, or a set side by side, to scale in four rooms with a wall colour picker. */
+import { GAP, ROOMS, WALLS, hang, roomImage, wallMask } from '../lib/rooms';
+export interface RoomPainting { photo: string; checkShape: boolean; widthCm: number; heightCm: number; depthCm: number | null }
+interface Props { title: string; paintings: RoomPainting[]; size: string }
+const { title, paintings, size } = Astro.props;
+const many = paintings.length > 1;
+const checkShape = paintings.some((p) => p.checkShape);
 const first = ROOMS[0];
-const place = (room: (typeof ROOMS)[number]) => {
-  const p = hang(w, h, room);
-  return `left:${p.left}%;top:${p.top}%;width:${p.width}%;height:${p.height}%`;
-};
+// One style per painting.
+const places = (room: (typeof ROOMS)[number]) =>
+  hang(paintings, room).map((p, i) =>
+    `left:${p.left}%;top:${p.top}%;width:${p.width}%;height:${p.height}%;--depth:${Math.min(paintings[i].depthCm ?? 2, 6)}`);
+const firstPlaces = places(first);
 ---
-<section class="room-preview" id="in-your-home" data-room-preview data-shape={checkShape ? `${w}x${h}` : undefined} hidden={checkShape}>
+<section class="room-preview" id="in-your-home" data-room-preview data-check-shape={checkShape} hidden={checkShape}>
   <div class="container">
-    <h2>See it in your home</h2>
+    <h2>See {many ? 'them' : 'it'} in your home</h2>
     <p class="intro">Choose a room, then match the wall to yours.</p>
     <div class="layout">
       <figure>
-        <div class="scene" style={`--wall:${WALLS[0].hex};--mask:url(${wallMask(first.id)});--depth:${Math.min(depthCm ?? 2, 6)}`} data-scene>
+        <div class="scene" style={`--wall:${WALLS[0].hex};--mask:url(${wallMask(first.id)})`} data-scene>
           <img class="room" src={roomImage(first.id)} alt={`${title} on the wall of a ${first.name.toLowerCase()}, drawn to scale`} width="1600" height="1200" loading="lazy" data-room-image />
           <div class="tint"></div>
-          <div class="wall"><div class="art" style={place(first)} data-art><img src={photo} alt="" loading="lazy" data-art-photo /></div></div>
+          <div class="wall">
+            {paintings.map((p, i) => (
+              <div class="art" style={firstPlaces[i]} data-art data-shape={p.checkShape ? `${p.widthCm}x${p.heightCm}` : undefined}><img src={p.photo} alt="" loading="lazy" /></div>
+            ))}
+          </div>
         </div>
-        <figcaption class="muted">Shown to scale at {size}. <span data-scale>{first.scale}</span></figcaption>
+        <figcaption class="muted">Shown to scale at {size}{many && `, hung ${GAP} cm apart`}. <span data-scale>{first.scale}</span></figcaption>
       </figure>
       <div class="controls">
         <fieldset>
@@ -28,7 +36,7 @@ const place = (room: (typeof ROOMS)[number]) => {
           <div class="rooms">
             {ROOMS.map((r, i) => (
               <label>
-                <input type="radio" name="room" value={r.id} checked={i === 0} autocomplete="off" data-name={r.name.toLowerCase()} data-image={roomImage(r.id)} data-mask={wallMask(r.id)} data-place={place(r)} data-note={r.scale} />
+                <input type="radio" name="room" value={r.id} checked={i === 0} autocomplete="off" data-name={r.name.toLowerCase()} data-image={roomImage(r.id)} data-mask={wallMask(r.id)} data-places={places(r).join('|')} data-note={r.scale} />
                 <span>{r.name}</span>
               </label>
             ))}
@@ -65,6 +73,7 @@ const place = (room: (typeof ROOMS)[number]) => {
     const scene = get('[data-scene]');
     const room = get<HTMLImageElement>('[data-room-image]');
     const own = get<HTMLInputElement>('[data-own]');
+    const arts = [...root.querySelectorAll<HTMLElement>('[data-art]')];
     const title = room.alt.split(' on the wall of ')[0];
     // The last room and wall colour are remembered, so they carry over to the next painting.
     const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
@@ -73,14 +82,14 @@ const place = (room: (typeof ROOMS)[number]) => {
 
     let latest = '';
     const showRoom = async (input: HTMLInputElement) => {
-      const { image = '', mask = '', place = '', note = '', name = '' } = input.dataset;
+      const { image = '', mask = '', places = '', note = '', name = '' } = input.dataset;
       latest = input.value;
       try { await Promise.all([loaded(image), loaded(mask)]); } catch { /* the browser will try again below */ }
       if (latest !== input.value) return; // another room was chosen while this one loaded
       room.src = image;
       room.alt = `${title} on the wall of a ${name}, drawn to scale`;
       scene.style.setProperty('--mask', `url(${mask})`);
-      get('[data-art]').style.cssText = place;
+      places.split('|').forEach((place, i) => { arts[i].style.cssText = place; });
       get('[data-scale]').textContent = note;
     };
     const showWall = (hex: string) => {
@@ -103,10 +112,15 @@ const place = (room: (typeof ROOMS)[number]) => {
     if (savedRoom && !savedRoom.checked) { savedRoom.checked = true; showRoom(savedRoom); }
 
     // Uploaded photos: only show the preview if the photo is just the painting, not a room.
-    if (root.dataset.shape) {
-      const [w, h] = root.dataset.shape.split('x').map(Number);
-      loaded(get<HTMLImageElement>('[data-art-photo]').src).then((photo) => {
-        if (!sameShape(photo.naturalWidth / photo.naturalHeight, w, h)) return;
+    if ('checkShape' in root.dataset) {
+      const fits = async (art: HTMLElement) => {
+        if (!art.dataset.shape) return true;
+        const [w, h] = art.dataset.shape.split('x').map(Number);
+        const photo = await loaded(art.querySelector('img')!.src);
+        return sameShape(photo.naturalWidth / photo.naturalHeight, w, h);
+      };
+      Promise.all(arts.map(fits)).then((results) => {
+        if (!results.every(Boolean)) return;
         root.hidden = false;
         document.querySelectorAll<HTMLElement>('[data-room-link]').forEach((link) => { link.hidden = false; });
       }).catch(() => { /* photo did not load: leave the preview out */ });

@@ -66,6 +66,7 @@ export function parseArtwork(fd: FormData): { values: ArtworkInput; errors: stri
 /** Friendly text for common Postgres errors. */
 export function dbMessage(err: { code?: string; message: string }): string {
   if (err.code === '23505') return 'That slug is already used by another artwork. Choose a different one.';
+  if (err.code === '23503') return 'A painting that is part of a set can\'t be deleted. Take it out of the set first (under Sets).';
   if (err.code === '42501') return 'Permission denied. Is your account an admin? Try signing out and in again.';
   return err.message;
 }

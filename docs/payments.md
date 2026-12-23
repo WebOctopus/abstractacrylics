@@ -37,3 +37,11 @@ Payment methods are not hard-coded: turn them on or off in the Stripe Dashboard 
 - **VAT**: `automatic_tax` is off. If the business becomes VAT-registered, enable Stripe Tax and add the UK registration first, otherwise Stripe collects nothing.
 - Partial refunds are left for manual handling.
 - Emails and Mirola run through `handleOrderPaid` in `src/lib/notify.ts`, which needs its own env vars (see `.env.example`).
+
+## Sets
+
+A basket line with `kind: 'set'` carries the set's id in `artworkId`. `priceCart` checks every painting in
+the set is still for sale and returns one line with `parts` (each painting and its share of the price).
+Checkout holds every painting, shows Stripe one line at the set price, and saves one `original` order item
+per painting, so the webhook, emails and orders admin treat them like any other original. A basket can't
+hold the same painting twice (alone and in a set, or in two sets).

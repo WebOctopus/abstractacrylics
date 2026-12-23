@@ -66,7 +66,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 
   async function render() {
     const items = readBasket();
-    if (!items.length) return empty();
+    if (!items.length) { const notice = pendingNotice; pendingNotice = ''; return empty(notice || undefined); }
     const region = readRegion();
     let result;
     try {
@@ -79,7 +79,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     if (!ok) {
       // An item is no longer available: drop it and try again so the customer sees what's left.
       if (data?.artworkId && (data.code === 'unavailable' || data.code === 'not_found')) {
-        items.filter((i) => i.artworkId === data.artworkId).forEach((i) => removeFromBasket(i));
+        items.filter((i) => i.artworkId === data.artworkId && (!data.kind || i.kind === data.kind)).forEach((i) => removeFromBasket(i));
         alertOnce(data.error);
         return render();
       }
@@ -98,13 +98,14 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     const node = tpl.content.cloneNode(true) as DocumentFragment;
     const lines = node.querySelector('[data-lines]')!;
     for (const l of cart.lines) {
+      const href = `/shop/${l.kind === 'set' ? 'sets/' : ''}${encodeURIComponent(l.slug)}`;
       const li = document.createElement('li');
       li.className = 'line';
       li.innerHTML = `
-        <a class="thumb" href="/shop/${encodeURIComponent(l.slug)}">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="">` : ''}</a>
+        <a class="thumb" href="${href}">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="">` : ''}</a>
         <div class="info">
-          <a href="/shop/${encodeURIComponent(l.slug)}"><strong>${esc(l.title)}</strong></a>
-          <span class="muted">${esc(l.variantLabel ?? '')}</span>
+          <a href="${href}"><strong>${esc(l.title)}</strong></a>
+          <span class="muted">${esc(l.variantLabel ?? '')}${l.parts ? `: ${esc(l.parts.map((p) => p.title).join(', '))}` : ''}</span>
           <span>${money(l.unitPricePence)}</span>
         </div>
         <div class="qty">

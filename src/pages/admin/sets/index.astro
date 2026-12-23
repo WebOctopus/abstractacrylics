@@ -1,0 +1,39 @@
+---
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import { requireAdmin } from '../../../lib/admin/auth';
+import { formatGBP } from '../../../lib/admin/form';
+import { setProblem } from '../../../lib/admin/sets';
+import { mapSet, separatePrice, SET_SELECT } from '../../../lib/sets';
+export const prerender = false;
+
+const auth = await requireAdmin(Astro);
+if ('redirect' in auth) return auth.redirect;
+const { supabase, user } = auth;
+const { data, error } = await supabase.from('artwork_sets').select(SET_SELECT).order('sort_order').order('title');
+const sets = (data ?? []).map(mapSet);
+---
+<AdminLayout title="Sets" email={user.email}>
+  <div class="spread"><h1>Sets</h1><a class="btn" href="/admin/sets/new">Make a set</a></div>
+  <p class="muted">Paintings that go together, sold at one price. Each painting stays on sale on its own as well. When one of them sells, the set leaves the shop and the others carry on as single paintings.</p>
+  {error && <p class="flash err">Could not load sets: {error.message}</p>}
+  {!error && sets.length === 0 && <div class="card muted">No sets yet. <a href="/admin/sets/new">Make your first one.</a></div>}
+  {sets.length > 0 && (
+    <table>
+      <thead><tr><th>Set</th><th>Paintings</th><th>Set price</th><th>Separately</th><th>In the shop</th></tr></thead>
+      <tbody>
+        {sets.map((s) => {
+          const problem = setProblem(s);
+          return (
+            <tr>
+              <td><a href={`/admin/sets/${s.id}`}><strong>{s.title}</strong></a></td>
+              <td>{s.artworks.map((a) => a.title).join(' + ')}</td>
+              <td>{formatGBP(s.pricePence)}</td>
+              <td>{formatGBP(separatePrice(s))}</td>
+              <td>{problem ? <span class="pill draft">{problem}</span> : <a class="pill published" href={`/shop/sets/${s.slug}`} target="_blank" rel="noopener">For sale ↗</a>}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  )}
+</AdminLayout>

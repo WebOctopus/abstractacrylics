@@ -164,6 +164,43 @@ describe('POST /api/checkout', () => {
   });
 });
 
+describe('buying a set', () => {
+  const OTHER = '55555555-5555-4555-8555-555555555555';
+  const SET = '66666666-6666-4666-8666-666666666666';
+  beforeEach(() => {
+    db.tables.artworks.push({ id: OTHER, original_status: 'available', reserved_until: null, reserved_session_id: null });
+    pricing.priceCart.mockResolvedValue({
+      ...cart(),
+      lines: [{ artworkId: SET, slug: 'pair', kind: 'set', printVariantId: null, title: 'Pair', variantLabel: 'Set of two original paintings', unitPricePence: 58000, quantity: 1, lineTotalPence: 58000, imageUrl: null,
+        parts: [{ artworkId: ART, title: 'Blue', pricePence: 28000 }, { artworkId: OTHER, title: 'Gold', pricePence: 30000 }] }],
+    });
+  });
+  const statuses = () => [ART, OTHER].map((a) => db.tables.artworks.find((r) => r.id === a)!.original_status);
+
+  it('charges one set price, holds every painting, and marks them all sold once paid', async () => {
+    expect((await startCheckout()).status).toBe(200);
+    const [params] = stripeMock.checkout.sessions.create.mock.calls[0];
+    expect(params.line_items).toHaveLength(1);
+    expect(params.line_items[0].price_data.unit_amount).toBe(58000);
+    expect(statuses()).toEqual(['reserved', 'reserved']);
+    expect(db.tables.order_items.map((i) => [i.artwork_id, i.kind, i.title, i.unit_price_pence])).toEqual([
+      [ART, 'original', 'Blue (from the set "Pair")', 28000],
+      [OTHER, 'original', 'Gold (from the set "Pair")', 30000],
+    ]);
+    const order = db.tables.orders[0];
+    sessions.set('cs_test_1', paidSession('cs_test_1', order.id));
+    await sendEvent('checkout.session.completed', { id: 'cs_test_1' });
+    expect(order).toMatchObject({ status: 'paid', needs_review: false });
+    expect(statuses()).toEqual(['sold', 'sold']);
+  });
+
+  it('lets go of the first painting if someone else is buying the second', async () => {
+    Object.assign(db.tables.artworks.find((r) => r.id === OTHER)!, { original_status: 'reserved', reserved_until: '2999-01-01T00:00:00Z', reserved_session_id: 'other' });
+    expect((await startCheckout()).status).toBe(409);
+    expect(statuses()).toEqual(['available', 'reserved']);
+  });
+});
+
 describe('POST /api/stripe-webhook', () => {
   async function paidOrder() {
     await startCheckout();
