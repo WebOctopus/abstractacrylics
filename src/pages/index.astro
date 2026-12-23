@@ -49,6 +49,20 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=300, st
     </div>
   </section>
 
+  <section class="section">
+    <div class="container split">
+      <a class="story-image" href="/about#interview" tabindex="-1" aria-hidden="true">
+        <img src="/artworks/turquoise-river/01.jpg" alt="" width="414" height="414" loading="lazy" />
+      </a>
+      <div>
+        <p class="eyebrow">Meet the artist</p>
+        <h2>From record shops to resin pours.</h2>
+        <p>Jamie Scott grew up on vinyl, DJing and record sleeve artwork, and had never touched paint until the pandemic hit. Read the story and watch the short documentary.</p>
+        <a class="btn" href="/about">Read Jamie's story</a>
+      </div>
+    </div>
+  </section>
+
   <section class="section band">
     <div class="container split">
       <div>
@@ -68,5 +82,6 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=300, st
   .head a { text-decoration: none; }
   .band { background: var(--white); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   .split { display: grid; gap: 2rem; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: center; }
+  .story-image img { width: 100%; max-width: 414px; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius); }
   .points { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.8rem; }
 </style>
