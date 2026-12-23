@@ -1,5 +1,5 @@
 // Reading the set form, and explaining to the admin why a set isn't showing in the shop.
-import { isOriginalAvailable } from '../catalogue';
+import { isOriginalAvailable, type Artwork } from '../catalogue';
 import { fitsWall, flatPhoto } from '../rooms';
 import type { ArtworkSet } from '../sets';
 import { isUuid } from './bulk';
@@ -44,12 +44,14 @@ export function setProblem(set: ArtworkSet): string | null {
   return set.artworks.length < 2 ? 'Needs at least two paintings' : null;
 }
 
-/** Why the set page can't show the room view, or null if it can. */
-export function roomProblem(set: ArtworkSet): string | null {
-  const noSize = set.artworks.filter((a) => !a.width_cm || !a.height_cm);
+type RoomArtwork = Pick<Artwork, 'slug' | 'title' | 'width_cm' | 'height_cm'> & { images: Parameters<typeof flatPhoto>[1][] };
+
+/** Why the page of a painting, or a set of them, can't show the room view, or null if it can. Depth is never needed. */
+export function roomProblem(artworks: RoomArtwork[]): string | null {
+  const noSize = artworks.filter((a) => !a.width_cm || !a.height_cm);
   if (noSize.length) return `add a width and height for ${noSize.map((a) => a.title).join(' and ')}`;
-  const noPhoto = set.artworks.filter((a) => !flatPhoto(a.slug, a.images[0]));
+  const noPhoto = artworks.filter((a) => !flatPhoto(a.slug, a.images[0]));
   if (noPhoto.length) return `make a straight-on photo, cropped to the painting's edges, the first photo of ${noPhoto.map((a) => a.title).join(' and ')}`;
-  if (!fitsWall(set.artworks.map((a) => ({ widthCm: a.width_cm!, heightCm: a.height_cm! })))) return 'the paintings are too wide to fit side by side on the wall in the picture';
+  if (!fitsWall(artworks.map((a) => ({ widthCm: a.width_cm!, heightCm: a.height_cm! })))) return 'the paintings are too wide to fit side by side on the wall in the picture';
   return null;
 }

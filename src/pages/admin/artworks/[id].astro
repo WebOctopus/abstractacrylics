@@ -1,4 +1,7 @@
 ---
+import { roomProblem } from '../../../lib/admin/sets';
+import { isPaperCategory } from '../../../lib/paper';
+import { flatPhoto } from '../../../lib/rooms';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import ArtworkFields from '../../../components/admin/ArtworkFields.astro';
 import { requireAdmin } from '../../../lib/admin/auth';
@@ -134,6 +137,11 @@ const [{ data: artwork }, { data: images }, { data: sizes }, { data: prices }, {
 const inCat = new Set((myCats ?? []).map((c) => c.category_id));
 if (!artwork) return Astro.redirect(withMsg('/admin/artworks', 'error', 'Artwork not found.'), 303);
 
+const onPaper = (categories ?? []).some((c) => inCat.has(c.id) && isPaperCategory(c.name));
+const firstImage = images?.[0] && { storage_path: images[0].storage_path, url: imageUrl(images[0].storage_path) };
+const room = roomProblem([{ ...artwork, images: firstImage ? [firstImage] : [] }]);
+const roomPhoto = flatPhoto(artwork.slug, firstImage || undefined);
+
 const priceBySize = new Map((prices ?? []).map((p) => [p.print_size_id, p]));
 // Show active sizes, plus any inactive size this artwork already has a row for.
 const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
@@ -166,6 +174,13 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
         <button class="secondary" type="submit">Save photo details</button>
       </form>
     ) : <p class="muted">No photos yet. The first photo is used as the main image in the shop.</p>}
+    <p class="muted">
+      <strong>“See it in your home”:</strong>
+      {room ? <>not showing. To show it, {room}. Depth isn't needed.</>
+        : roomPhoto?.filledIn ? <>showing, but this painting's photo cuts off the bottom, so that part is filled in. Add a straight-on photo of the whole painting, cropped to its edges, and make it the first photo to replace it.</>
+        : roomPhoto?.checkShape ? <>showing if the first photo is cropped to the painting's edges, so its shape matches the width and height.</>
+        : <>showing.</>}
+    </p>
     {images?.map((img) => (
       <form id={`del-${img.id}`} method="post" class="hidden" data-confirm="Remove this photo?">
         <input type="hidden" name="_action" value="delete_image" />
@@ -187,7 +202,7 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
   <form method="post" class="card">
     <h2>Details and original</h2>
     <input type="hidden" name="_action" value="save_details" />
-    <ArtworkFields a={draft ?? artwork} />
+    <ArtworkFields a={draft ?? artwork} onPaper={onPaper} />
     <p><button type="submit">Save details</button></p>
   </form>
 
@@ -200,7 +215,7 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
       <>
         <div class="catlist">
           {(categories ?? []).map((c) => (
-            <label class="check"><input type="checkbox" name="category_id" value={c.id} checked={inCat.has(c.id)} /> {c.name}{!c.active && <span class="muted"> (hidden)</span>}</label>
+            <label class="check"><input type="checkbox" name="category_id" value={c.id} checked={inCat.has(c.id)} data-paper={isPaperCategory(c.name)} /> {c.name}{!c.active && <span class="muted"> (hidden)</span>}</label>
           ))}
         </div>
         <p class="row"><button type="submit">Save categories</button> <a href="/admin/categories">Manage categories</a></p>
@@ -252,6 +267,14 @@ const sizeRows = (sizes ?? []).filter((s) => s.active || priceBySize.has(s.id));
 
 <script>
   import { createBrowserClient } from '@supabase/ssr';
+
+  // Paintings on paper have no depth box.
+  const categoryForm = document.querySelector<HTMLFormElement>('#categories');
+  categoryForm?.addEventListener('change', () => {
+    const paper = Boolean(categoryForm.querySelector('[data-paper="true"]:checked'));
+    document.querySelectorAll<HTMLElement>('[data-depth]').forEach((x) => { x.hidden = paper; });
+    document.querySelectorAll<HTMLElement>('[data-paper-only]').forEach((x) => { x.hidden = !paper; });
+  });
 
   for (const form of document.querySelectorAll<HTMLFormElement>('form[data-confirm]')) {
     form.addEventListener('submit', (e) => { if (!confirm(form.dataset.confirm!)) e.preventDefault(); });

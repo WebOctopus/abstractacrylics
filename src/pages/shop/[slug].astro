@@ -7,6 +7,7 @@ import { getArtworkBySlug, isOriginalAvailable, listArtworks, type Artwork } fro
 import { formatPence, formatSizeBoth, orientation } from '../../lib/format';
 import { descriptionFor, parseDescription, summarise } from '../../lib/painting-copy';
 import { flatPhoto } from '../../lib/rooms';
+import { PAPER_DEPTH } from '../../lib/paper';
 import { quoteShipping, type ShippingQuote } from '../../lib/pricing';
 import { countWord, listAvailableSets, type ArtworkSet } from '../../lib/sets';
 
@@ -214,7 +215,7 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, sta
   </section>
 
   {roomPhoto && a.width_cm && a.height_cm && (
-    <RoomPreview title={a.title} paintings={[{ photo: roomPhoto.url, checkShape: roomPhoto.checkShape, widthCm: a.width_cm, heightCm: a.height_cm, depthCm: a.depth_cm }]} size={size} />
+    <RoomPreview title={a.title} paintings={[{ photo: roomPhoto.url, checkShape: roomPhoto.checkShape, filledIn: roomPhoto.filledIn, widthCm: a.width_cm, heightCm: a.height_cm, depthCm: a.onPaper ? PAPER_DEPTH : a.depth_cm }]} size={size} />
   )}
 
   <section class="why">

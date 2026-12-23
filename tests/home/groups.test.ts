@@ -6,7 +6,7 @@ const art = (slug: string, over: Partial<Artwork> = {}): Artwork => ({
   id: slug, slug, title: slug, description: null, medium: 'Acrylic on canvas',
   width_cm: null, height_cm: null, depth_cm: null, year: null,
   original_price_pence: null, original_status: 'sold', reserved_until: null,
-  prints_enabled: false, featured: false, sort_order: 0, images: [], prints: [], categoryIds: [], ...over,
+  prints_enabled: false, featured: false, sort_order: 0, images: [], prints: [], categoryIds: [], onPaper: false, ...over,
 });
 const forSale = { original_status: 'available', original_price_pence: 7500 } as const;
 const cats: Category[] = [

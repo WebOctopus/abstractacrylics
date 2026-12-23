@@ -66,7 +66,7 @@ const chosen: string[] = posted?.artworkIds
   ?? saved?.items.sort((a: any, b: any) => a.position - b.position).map((i: any) => i.artwork_id)
   ?? Astro.url.searchParams.getAll('art').filter(isUuid);
 const problem = set && setProblem(set);
-const room = set && roomProblem(set);
+const room = set && roomProblem(set.artworks);
 
 const paintings = (artworks ?? []).map((a) => ({
   id: a.id as string,
@@ -88,7 +88,7 @@ const paintings = (artworks ?? []).map((a) => ({
       {problem
         ? <p><strong>Not in the shop:</strong> {problem}.</p>
         : <p><strong>For sale.</strong> <a href={`/shop/sets/${set.slug}`} target="_blank" rel="noopener">See it in the shop ↗</a></p>}
-      {room && <p class="muted">To show the room view on this set, {room}.</p>}
+      {room && <p class="muted">To show the room view on this set, {room}. Depth isn't needed.</p>}
     </div>
   )}
 

@@ -1,5 +1,5 @@
 /** Rooms for the "See it in your home" preview. Pictures come from scripts/rooms/render.py. */
-import { FLAT_PHOTOS } from '../data/flat-photos';
+import { FILLED_IN_PHOTOS, FLAT_PHOTOS } from '../data/flat-photos';
 
 /** What the pictures show, measured at the wall in cm. Must match FRAME_* in render.py. */
 const FRAME = { width: 400, top: 258, height: 300 };
@@ -35,6 +35,14 @@ export const GAP = 8;
 /** Widest row of paintings the picture has room for. */
 const WIDEST = 370;
 
+export interface FlatPhoto {
+  url: string;
+  /** An uploaded photo, which might show a room rather than just the painting. */
+  checkShape: boolean;
+  /** Part of the painting is missing from the photo and has been filled in. Room view only. */
+  filledIn: boolean;
+}
+
 export interface WallSize { widthCm: number; heightCm: number }
 
 const rowWidth = (paintings: WallSize[]) => paintings.reduce((sum, p) => sum + p.widthCm, GAP * (paintings.length - 1));
@@ -68,9 +76,11 @@ export function hang(paintings: WallSize[], room: Pick<Room, 'clear'>) {
  * it is the first photo, which the page only uses once it has checked that the photo is the same
  * shape as the painting (a photo of a room is not).
  */
-export function flatPhoto(slug: string, firstImage?: { storage_path: string; url: string | null }): { url: string; checkShape: boolean } | null {
-  if (firstImage?.url && !firstImage.storage_path.startsWith('/')) return { url: firstImage.url, checkShape: true };
-  return FLAT_PHOTOS.has(slug) ? { url: `/artworks/${slug}/flat.jpg`, checkShape: false } : null;
+export function flatPhoto(slug: string, firstImage?: { storage_path: string; url: string | null }): FlatPhoto | null {
+  if (firstImage?.url && !firstImage.storage_path.startsWith('/')) return { url: firstImage.url, checkShape: true, filledIn: false };
+  if (FLAT_PHOTOS.has(slug)) return { url: `/artworks/${slug}/flat.jpg`, checkShape: false, filledIn: false };
+  if (FILLED_IN_PHOTOS.has(slug)) return { url: `/artworks/${slug}/room.jpg`, checkShape: false, filledIn: true };
+  return null;
 }
 
 /** True if a photo is the same shape as the painting, give or take 6%. */

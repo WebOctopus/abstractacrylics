@@ -1,11 +1,12 @@
 ---
 /** "See it in your home": one painting, or a set side by side, to scale in four rooms with a wall colour picker. */
 import { GAP, ROOMS, WALLS, hang, roomImage, wallMask } from '../lib/rooms';
-export interface RoomPainting { photo: string; checkShape: boolean; widthCm: number; heightCm: number; depthCm: number | null }
+export interface RoomPainting { photo: string; checkShape: boolean; filledIn: boolean; widthCm: number; heightCm: number; depthCm: number | null }
 interface Props { title: string; paintings: RoomPainting[]; size: string }
 const { title, paintings, size } = Astro.props;
 const many = paintings.length > 1;
 const checkShape = paintings.some((p) => p.checkShape);
+const filledIn = paintings.some((p) => p.filledIn);
 const first = ROOMS[0];
 // One style per painting.
 const places = (room: (typeof ROOMS)[number]) =>
@@ -28,7 +29,7 @@ const firstPlaces = places(first);
             ))}
           </div>
         </div>
-        <figcaption class="muted">Shown to scale at {size}{many && `, hung ${GAP} cm apart`}. <span data-scale>{first.scale}</span></figcaption>
+        <figcaption class="muted">Shown to scale at {size}{many && `, hung ${GAP} cm apart`}. <span data-scale>{first.scale}</span>{filledIn && ` The bottom of the ${many ? 'paintings isn\'t in the photos' : 'painting isn\'t in the photo'}, so that part is filled in here.`}</figcaption>
       </figure>
       <div class="controls">
         <fieldset>
