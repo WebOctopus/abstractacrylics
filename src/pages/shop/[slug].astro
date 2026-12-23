@@ -1,11 +1,12 @@
 ---
 import Layout from '../../layouts/Layout.astro';
 import ArtworkCard from '../../components/ArtworkCard.astro';
-import SizeGuide from '../../components/SizeGuide.astro';
+import RoomPreview from '../../components/RoomPreview.astro';
 import { createPublicClient, isSupabaseConfigured } from '../../lib/supabase';
 import { getArtworkBySlug, isOriginalAvailable, listArtworks, type Artwork } from '../../lib/catalogue';
 import { formatPence, formatSizeBoth, orientation } from '../../lib/format';
 import { descriptionFor, parseDescription, summarise } from '../../lib/painting-copy';
+import { flatPhoto } from '../../lib/rooms';
 import { quoteShipping, type ShippingQuote } from '../../lib/pricing';
 
 const { slug } = Astro.params;
@@ -44,6 +45,8 @@ const askUrl = `/contact?artwork=${encodeURIComponent(a.title)}`;
 
 const size = formatSizeBoth(a.width_cm, a.height_cm);
 const hasSize = Boolean(a.width_cm && a.height_cm);
+// The room preview needs a real size and a photo of just the painting.
+const roomPhoto = hasSize ? flatPhoto(a.slug, main) : null;
 const specs = [
   ['Artist', 'Jamie Scott'],
   ['Type', 'Original painting, one of a kind'],
@@ -165,7 +168,7 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, sta
             )}
             {specs.map(([name, value]) => <div><dt>{name}</dt><dd>{value}</dd></div>)}
           </dl>
-          {a.width_cm && a.height_cm && <SizeGuide widthCm={a.width_cm} heightCm={a.height_cm} title={a.title} />}
+          {roomPhoto && <p class="room-link" data-room-link hidden={roomPhoto.checkShape}><a href="#in-your-home">See it in your home, to scale ↓</a></p>}
         </section>
 
         <section class="accordions">
@@ -196,6 +199,10 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, sta
       </div>
     </div>
   </section>
+
+  {roomPhoto && a.width_cm && a.height_cm && (
+    <RoomPreview title={a.title} photo={roomPhoto.url} checkShape={roomPhoto.checkShape} widthCm={a.width_cm} heightCm={a.height_cm} depthCm={a.depth_cm} size={size} />
+  )}
 
   <section class="why">
     <div class="container">
@@ -286,6 +293,7 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, sta
   .specs div { display: grid; grid-template-columns: 7rem 1fr; gap: 1rem; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
   .specs dt { font-weight: 600; }
   .specs dd { margin: 0; }
+  .block .room-link { margin: 1rem 0 0; font-weight: 600; }
   .accordions { margin-top: 2rem; border-top: 1px solid var(--line); }
   .accordions details { border-bottom: 1px solid var(--line); }
   .accordions summary { cursor: pointer; font-weight: 600; padding: 0.9rem 0; }
