@@ -1,7 +1,10 @@
 ---
 import { penceToPounds } from '../../lib/admin/form';
+import { descriptionFor } from '../../lib/painting-copy';
 interface Props { a?: Record<string, any> | null }
 const a = Astro.props.a ?? {};
+const description = descriptionFor({ slug: a.slug ?? '', description: a.description ?? null });
+const isStarter = Boolean(description) && !a.description;
 ---
 <div class="field">
   <label for="title">Title</label>
@@ -13,7 +16,12 @@ const a = Astro.props.a ?? {};
 </div>
 <div class="field">
   <label for="description">Description</label>
-  <textarea id="description" name="description">{a.description ?? ''}</textarea>
+  <textarea id="description" name="description" rows="14" aria-describedby="description-help">{description}</textarea>
+  <p class="hint" id="description-help">
+    Leave a blank line between paragraphs. Start a line with "- " to add it to "Why you'll love it".
+    Lines starting "Colours:" and "Style:" go in the details table.
+    {isStarter && ' This is the starter wording already showing in the shop. Change it and save to make it your own.'}
+  </p>
 </div>
 <div class="grid">
   <div class="field">
