@@ -3,7 +3,8 @@ import Layout from '../layouts/Layout.astro';
 import ArtworkCard from '../components/ArtworkCard.astro';
 import HeroSlider, { type HeroSlide } from '../components/HeroSlider.astro';
 import { createPublicClient, isSupabaseConfigured } from '../lib/supabase';
-import { listArtworks, listPublishedTitles, type Artwork } from '../lib/catalogue';
+import { listArtworks, listCategories, listPublishedTitles, type Artwork, type Category } from '../lib/catalogue';
+import { homeGroups } from '../lib/home';
 
 // The paintings in the sliding banner, in order. Swap a line to change one.
 const HERO: HeroSlide[] = [
@@ -13,15 +14,16 @@ const HERO: HeroSlide[] = [
 ];
 
 let heroSlides = HERO;
-let featured: Artwork[] = [];
+let artworks: Artwork[] = [];
+let categories: Category[] = [];
 if (isSupabaseConfigured()) {
-  try {
-    featured = await listArtworks(createPublicClient(), { featuredOnly: true, limit: 6 });
-    if (!featured.length) featured = await listArtworks(createPublicClient(), { limit: 6 });
-  } catch (e) {
-    console.error('Home: could not load artworks', e);
-  }
+  const client = createPublicClient();
+  [artworks, categories] = await Promise.all([
+    listArtworks(client).catch((e) => { console.error('Home: could not load artworks', e); return []; }),
+    listCategories(client).catch((e) => { console.error('Home: could not load categories', e); return []; }),
+  ]);
 }
+const groups = homeGroups(artworks, categories);
 if (isSupabaseConfigured()) {
   try {
     // Use current titles, and drop any painting that has been unpublished so its link can't break.
@@ -41,10 +43,21 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=300, st
     <div class="container">
       <div class="head">
         <h2>Featured work</h2>
-        <a href="/shop">View all →</a>
+        <a href={groups[0]?.href ?? '/shop'} data-view-all>View all →</a>
       </div>
-      {featured.length
-        ? <div class="grid">{featured.map((a) => <ArtworkCard artwork={a} />)}</div>
+      {groups.length > 1 && (
+        <div class="pills" role="group" aria-label="Filter paintings">
+          {groups.map((g, i) => (
+            <button type="button" aria-pressed={i === 0 ? 'true' : 'false'} aria-controls={`paintings-${g.key}`} data-pill data-href={g.href}>{g.label}</button>
+          ))}
+        </div>
+      )}
+      {groups.length
+        ? groups.map((g, i) => (
+            <div id={`paintings-${g.key}`} data-panel hidden={i !== 0}>
+              <div class="grid">{g.artworks.map((a) => <ArtworkCard artwork={a} />)}</div>
+            </div>
+          ))
         : <p class="notice">New paintings are being added. Check back soon, or <a href="/contact">get in touch</a> to ask about available work.</p>}
     </div>
   </section>
@@ -77,9 +90,23 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=300, st
     </div>
   </section>
 </Layout>
+<script>
+  const pills = document.querySelectorAll<HTMLButtonElement>('[data-pill]');
+  const panels = document.querySelectorAll<HTMLElement>('[data-panel]');
+  const viewAll = document.querySelector<HTMLAnchorElement>('[data-view-all]');
+  pills.forEach((pill) => pill.addEventListener('click', () => {
+    pills.forEach((p) => p.setAttribute('aria-pressed', String(p === pill)));
+    panels.forEach((panel) => { panel.hidden = panel.id !== pill.getAttribute('aria-controls'); });
+    if (viewAll && pill.dataset.href) viewAll.href = pill.dataset.href;
+  }));
+</script>
 <style>
   .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 2rem; }
   .head a { text-decoration: none; }
+  .pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: -0.75rem 0 2rem; }
+  .pills button { font: inherit; font-size: 0.9rem; color: var(--ink); padding: 0.45rem 0.95rem; border: 1px solid var(--line); border-radius: 999px; background: var(--white); cursor: pointer; }
+  .pills button:hover { border-color: var(--ink); }
+  .pills button[aria-pressed='true'] { background: var(--ink); color: var(--white); border-color: var(--ink); }
   .band { background: var(--white); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   .split { display: grid; gap: 2rem; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: center; }
   .story-image img { width: 100%; max-width: 414px; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius); }
