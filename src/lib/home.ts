@@ -28,7 +28,7 @@ export function homeGroups(artworks: Artwork[], categories: Category[], limit = 
       artworks: buyableFirst.filter((a) => a.categoryIds.includes(c.id)),
     })),
     // Until something is ticked as featured in the admin, show the first few in shop order.
-    { key: 'featured', label: 'Featured', href: '/shop', artworks: featured.length ? featured : artworks.slice(0, 6) },
+    { key: 'featured', label: 'Featured', href: featured.length ? '/shop?show=featured' : '/shop', artworks: featured.length ? featured : artworks.slice(0, 6) },
   ]
     .filter((g) => g.artworks.length > 0)
     .map((g) => ({ ...g, artworks: g.artworks.slice(0, limit) }));
